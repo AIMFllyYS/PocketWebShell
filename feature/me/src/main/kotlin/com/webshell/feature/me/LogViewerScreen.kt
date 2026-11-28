@@ -92,9 +92,15 @@ internal fun LogViewerPage(
 
     fun copyAll() {
         scope.launch {
-            val text = fullExport()
+            val text = fullExport().take(256 * 1024)
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(ClipData.newPlainText("app_log", text))
+            val clip = ClipData.newPlainText("app_log", text)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                clip.description.extras = android.os.PersistableBundle().apply {
+                    putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+                }
+            }
+            clipboard.setPrimaryClip(clip)
         }
     }
 
@@ -104,6 +110,7 @@ internal fun LogViewerPage(
             val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
             val file = withContext(Dispatchers.IO) {
                 val dir = File(context.cacheDir, "logs").apply { mkdirs() }
+                dir.listFiles()?.forEach { old -> if (old.isFile) old.delete() }
                 File(dir, "PocketWebShell-logs-$stamp.txt").apply { writeText(text) }
             }
             val uri = FileProvider.getUriForFile(

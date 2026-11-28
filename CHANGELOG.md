@@ -4,6 +4,29 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.69] - 2026-11-28
+
+第二轮纵深安全加固与供应链清零：打断外部文件自读与同源本地存储串联风险，落地 `PublicOnlyDns` 消除 SSRF/DNS Rebinding，彻底移除 `SslErrorHandler.proceed()` 死代码与 `pinyin4j` 停更依赖，并补齐 `.pws` Zip Bomb 解压预算与控制面防钓鱼加固。
+
+### Security
+
+- **外部文件与 `intent://` 纵深隔离**：新增 `IncomingUriGuard` 阻断外部 `VIEW/SEND` 读取自有 `FileProvider`、应用私有沙盒及 `/proc`/`/sys`/`/dev`，并在魔数嗅探中拦截 SQLite 头与 NUL 二进制；抽取 `SafeIntentUriParser` 统一 `ShellWebView` 与 `BrowserScreen` 的 `intent://` 校验（强制 `CATEGORY_BROWSABLE`、仅允许 `ACTION_VIEW`、禁用内部 `file`/`content`、禁止回环自调用本应用、外跳要求主框架用户手势）。
+- **本地应用按 Origin 隔离**：`LocalWebHost` 为每个 `localAppId`（含 `app-*` 与外部临时 `tmp-*`）分配独立子域 Origin（`<label>.local.appassets.androidplatform.net`），响应补充 `Cross-Origin-Resource-Policy: same-origin`、`X-Frame-Options: SAMEORIGIN` 与 `X-Content-Type-Options: nosniff`，并阻断 `Sec-Fetch-Site: cross-site` 本地子资源请求。
+- **TLS 零 `proceed()` 与 `CleartextGate` Fail-Closed**：彻底移除 `ShellWebViewClient` 中未使用的 `SslErrorHandler.proceed()` 死代码，改用 `error.url` 展示故障主机并即时取消后台标签证书错误，同步更新三处《使用说明》；`CleartextGate` 改为 Fail-Closed，文件下载与崩溃恢复不再绕过明文确认，`shouldInterceptRequest` 兜底拦截未确认主框架明文 `POST`；下载头禁止 HTTPS→HTTP 降级携带 `Referer`/`Cookie` 及 GitHub 公开包附带 Cookie。
+- **备份 Zip Bomb 与路径围栏**：`BackupImportGuard` 增加 `backup.json` 4 MiB 内存上限、单图标 5 MiB 与整次导入累计 512 MiB / 10,000 条目解压预算，禁止多应用复用同键二次放大；导入统一清除外部 `importSourceKey` 并为 `bundleLocalIcon` 增加目录围栏，备份操作加 `Mutex` 互斥并清理历史导出缓存。
+- **SSRF / DNS Rebinding 与更新链加固**：新增 `PublicOnlyDns` 在连接解析点阻断私网、回环、CGNAT（`100.64.0.0/10`）、IPv6 ULA（`fc00::/7`）、NAT64 及 IPv4-mapped 嵌套地址，覆盖元数据抓取、Coil 图片加载（加 5 MiB 上限与禁 SSL 降级）及 `WebPageProbe`；`AppUpdateChecker` 关闭重定向并锚定官方仓库路径；`SiteIconRepository` 增加 SVG 危险标签/实体/`<use>` 数量预检。
+- **平台控制面与隐私收敛**：修复 `ShellBlobTransfer` 零字节无限循环、日志注入与 FD/缓存泄漏；`window.open` 启用手势门控；修复 `INCOMING_HTML` 跳转远程页后的地址栏欺骗；修复文件捕获取消时的 `owners.file` 死锁；生产版关闭导出 `MainActivity` 的外部 `EXTRA_URL`；`DownloadEventsReceiver` 忽略未知 ID、`DownloadIntents` 移除 `FLAG_GRANT_PREFIX_URI_PERMISSION`；Room 日志限制留存 2,000 条、崩溃日志脱敏、剪贴板附加 `EXTRA_IS_SENSITIVE`；壁纸导入增加 20 MiB 与光栅图尺寸校验；云备份启用 `disableIfNoEncryptionCapabilities="true"` 并补充排除 WAL/Journal、`localapps/` 与下载记录。
+
+### Changed
+
+- 用 Android API 29+ 内置 `android.icu.text.Transliterator` 替换停更的 `com.belerweb:pinyin4j:2.5.1`，彻底消除运行期 SBOM 中唯一的 `BSD-4-Clause` 元数据误报。
+- 升级 `com.squareup.okhttp3:okhttp-android` 至 `5.5.1`；关闭 `minSdk=29` 下冗余的 V1 JAR 签名；CI 工作流增加 `persist-credentials: false` 与 PR 只读缓存配置。
+
+### Testing
+
+- `testDebugUnitTest :app:assembleDebug`（新增 `SafeIntentUriPolicyTest`、`IncomingUriGuardTest`、`PublicOnlyDnsTest` 及 `LocalWebHost`/`CleartextGate`/`DownloadPolicy`/`BackupImportGuard`/`GitHubReleaseParser`/`AllAppsIndex` 回归用例，全部通过）
+- `:app:cyclonedxDirectBom`（重新生成 `docs/security/sbom-v0.1.69.cdx.json`，零 `BSD-4-Clause` 告警）
+
 ## [0.1.68] - 2026-11-28
 
 安全审查加固、架构文档治理与开源供应链基线：关闭备份导入与 WebView 导航安全缺口，拆分超长宿主文件，并补齐威胁模型、依赖许可证审计与 CycloneDX SBOM。

@@ -36,6 +36,9 @@ interface LogDao {
     @Query("DELETE FROM app_log")
     suspend fun clear()
 
+    @Query("DELETE FROM app_log WHERE id NOT IN (SELECT id FROM app_log ORDER BY timeMillis DESC, id DESC LIMIT :maxRows)")
+    suspend fun trimToLatest(maxRows: Int)
+
     @Query("SELECT IFNULL(SUM(LENGTH(message) + LENGTH(tag) + LENGTH(level) + 24), 0) FROM app_log")
     suspend fun approxBytes(): Long
 }

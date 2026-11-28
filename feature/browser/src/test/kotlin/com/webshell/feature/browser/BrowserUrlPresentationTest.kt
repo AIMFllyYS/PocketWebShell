@@ -81,8 +81,14 @@ class BrowserUrlPresentationTest {
         assertTrue(
             isIncomingAssetUrl("https://appassets.androidplatform.net/local/tmp-abc/index.html"),
         )
+        assertTrue(
+            isIncomingAssetUrl("https://tmp-abc.local.appassets.androidplatform.net/local/tmp-abc/index.html"),
+        )
         assertFalse(
             isIncomingAssetUrl("https://appassets.androidplatform.net/local/saved-app/index.html"),
+        )
+        assertFalse(
+            isIncomingAssetUrl("https://saved-app.local.appassets.androidplatform.net/local/saved-app/index.html"),
         )
         assertFalse(isIncomingAssetUrl("https://example.com/"))
     }

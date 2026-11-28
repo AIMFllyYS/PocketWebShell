@@ -65,6 +65,9 @@ class GitHubReleaseParserTest {
             httpsGitHubUrl("https://evil.example/PocketWebShell.apk"),
         )
         assertNull(httpsGitHubUrl("http://github.com/AIMFllyYS/PocketWebShell"))
+        assertNull(httpsGitHubUrl("https://github.com/other/repo/releases/download/v1/a.apk"))
+        assertNull(httpsGitHubUrl("https://github.com:8443/AIMFllyYS/PocketWebShell/releases/tag/v0.1.68"))
+        assertNull(httpsGitHubUrl("https://gist.github.com/AIMFllyYS/1234"))
     }
 
     @Test

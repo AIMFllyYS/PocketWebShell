@@ -1,5 +1,6 @@
 package com.webshell.core.data.di
 
+import com.webshell.core.data.metadata.PublicOnlyDns
 import com.webshell.core.data.metadata.SiteMetadataFetcher
 import dagger.Module
 import dagger.Provides
@@ -13,17 +14,18 @@ import okhttp3.OkHttpClient
 @InstallIn(SingletonComponent::class)
 object MetadataModule {
 
-    /** 元数据抓取专用客户端：10s 超时、跟随重定向、Android Chrome 移动 UA */
+    /** 元数据与图标抓取专用客户端：10s 超时、PublicOnlyDns 阻断私网/重绑定、禁止 HTTPS→HTTP 降级 */
     @Provides
     @Singleton
     fun provideMetadataOkHttpClient(): OkHttpClient =
         OkHttpClient.Builder()
+            .dns(PublicOnlyDns())
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
             .writeTimeout(10, TimeUnit.SECONDS)
             .callTimeout(15, TimeUnit.SECONDS)
             .followRedirects(true)
-            .followSslRedirects(true)
+            .followSslRedirects(false)
             .addInterceptor { chain ->
                 chain.proceed(
                     chain.request().newBuilder()

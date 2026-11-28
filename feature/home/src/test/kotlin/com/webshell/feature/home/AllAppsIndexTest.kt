@@ -1,11 +1,39 @@
 package com.webshell.feature.home
 
 import com.webshell.core.data.WebAppEntity
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 class AllAppsIndexTest {
+
+    private val testReadings = mapOf(
+        '百' to "bai",
+        '度' to "du",
+        '知' to "zhi",
+        '乎' to "hu",
+        '微' to "wei",
+        '博' to "bo",
+        '支' to "zhi",
+        '付' to "fu",
+        '宝' to "bao",
+        '中' to "zhong",
+        '国' to "guo",
+    )
+
+    @Before
+    fun setUp() {
+        AllAppsIndex.pinyinResolver = AllAppsIndex.PinyinResolver { c -> testReadings[c] }
+    }
+
+    @After
+    fun tearDown() {
+        AllAppsIndex.pinyinResolver = AllAppsIndex.defaultPinyinResolver
+    }
 
     private fun app(
         title: String,
@@ -138,5 +166,17 @@ class AllAppsIndexTest {
             listOf("Banana"),
             flat.items.map { (it as AllAppsIndex.Item.Entry).app.title },
         )
+    }
+
+    @Test
+    fun `han character gate and transliteration normalization handle edge inputs`() {
+        assertTrue(AllAppsIndex.isHanCharacter('中'))
+        assertFalse(AllAppsIndex.isHanCharacter('A'))
+        assertFalse(AllAppsIndex.isHanCharacter('1'))
+        assertFalse(AllAppsIndex.isHanCharacter('あ'))
+        assertEquals("zhong", AllAppsIndex.normalizeTransliterated("zhōng"))
+        assertEquals("lu", AllAppsIndex.normalizeTransliterated("lǜ "))
+        assertNull(AllAppsIndex.normalizeTransliterated("123!"))
+        assertNull(AllAppsIndex.normalizeTransliterated(""))
     }
 }

@@ -18,10 +18,87 @@ internal object BackupImportGuard {
      * 这个上限是缓存拷贝的本地拒绝服务限制，不是备份格式或导出内容的变更。
      */
     const val MAX_IMPORT_BYTES: Long = 512L * 1024L * 1024L
+    const val MAX_MANIFEST_BYTES: Int = 4 * 1024 * 1024
+    const val MAX_ICON_BYTES: Long = 5L * 1024L * 1024L
+    const val MAX_EXTRACTED_BYTES: Long = 512L * 1024L * 1024L
+    const val MAX_EXTRACTED_ENTRIES: Int = 10_000
 
     const val OVERSIZE_MESSAGE = "备份文件超过 512 MB 上限，已取消导入"
-
     const val UNSAFE_PATH_MESSAGE = "备份包含不安全的路径，已取消导入"
+
+    class ExtractionBudget(
+        val maxTotalBytes: Long = MAX_EXTRACTED_BYTES,
+        val maxEntries: Int = MAX_EXTRACTED_ENTRIES,
+    ) {
+        var extractedBytes: Long = 0L
+            private set
+        var extractedEntries: Int = 0
+            private set
+
+        fun consumeEntry() {
+            if (++extractedEntries > maxEntries) throw IOException(OVERSIZE_MESSAGE)
+        }
+
+        fun consumeBytes(delta: Long) {
+            extractedBytes += delta
+            if (extractedBytes > maxTotalBytes) throw IOException(OVERSIZE_MESSAGE)
+        }
+    }
+
+    fun readBytesBounded(input: InputStream, maxBytes: Int = MAX_MANIFEST_BYTES): ByteArray {
+        val out = java.io.ByteArrayOutputStream(minOf(maxBytes, 64 * 1024))
+        var total = 0
+        input.use { source ->
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            while (true) {
+                val count = source.read(buffer)
+                if (count < 0) break
+                total += count
+                if (total > maxBytes) throw IOException(OVERSIZE_MESSAGE)
+                out.write(buffer, 0, count)
+            }
+        }
+        return out.toByteArray()
+    }
+
+    fun copyEntryBounded(
+        input: InputStream,
+        dest: File,
+        budget: ExtractionBudget,
+        maxEntryBytes: Long = budget.maxTotalBytes,
+    ): Long {
+        budget.consumeEntry()
+        var entryCopied = 0L
+        try {
+            input.use { source ->
+                dest.outputStream().use { output ->
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    while (true) {
+                        val count = source.read(buffer)
+                        if (count < 0) break
+                        entryCopied += count
+                        if (entryCopied > maxEntryBytes) throw IOException(OVERSIZE_MESSAGE)
+                        budget.consumeBytes(count.toLong())
+                        output.write(buffer, 0, count)
+                    }
+                }
+            }
+        } catch (failure: Exception) {
+            dest.delete()
+            throw failure
+        }
+        return entryCopied
+    }
+
+    /** Only icons under filesDir/icons or the app's own filesDir/localapps/<appId> may be bundled. */
+    fun isAllowedLocalIconFile(file: File, filesDir: File, appId: String): Boolean {
+        if (appId.isBlank() || !isSafeZipEntryName(appId) || '/' in appId) return false
+        val canonicalFile = runCatching { file.canonicalFile }.getOrNull() ?: return false
+        val iconsRoot = runCatching { File(filesDir, "icons").canonicalFile }.getOrNull() ?: return false
+        if (isStrictlyInside(canonicalFile, iconsRoot)) return true
+        val localAppRoot = runCatching { File(filesDir, "localapps/$appId").canonicalFile }.getOrNull() ?: return false
+        return isStrictlyInside(canonicalFile, localAppRoot)
+    }
 
     private const val MAX_PERCENT_DECODES = 4
 

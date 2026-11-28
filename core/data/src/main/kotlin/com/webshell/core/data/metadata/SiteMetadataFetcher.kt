@@ -249,11 +249,15 @@ class SiteMetadataFetcher @javax.inject.Inject constructor(
         val value = raw.trim()
         val uri = URI(value)
         check(uri.scheme?.lowercase() in setOf("http", "https")) { "Unsupported URL scheme" }
-        check(uri.host.isNullOrBlank().not() && uri.userInfo == null && uri.port in -1..65535) { "Invalid URL" }
+        check(
+            uri.host.isNullOrBlank().not() &&
+                uri.userInfo == null &&
+                (uri.port == -1 || uri.port in 1..65535),
+        ) { "Invalid URL" }
         check(!value.any { it.isISOControl() || it.isWhitespace() }) { "Invalid URL characters" }
         val addresses = runCatching { InetAddress.getAllByName(uri.host) }.getOrElse { emptyArray() }
         check(addresses.isNotEmpty()) { "Unresolvable host" }
-        check(addresses.none { it.isAnyLocalAddress || it.isLoopbackAddress || it.isLinkLocalAddress || it.isSiteLocalAddress || it.isMulticastAddress }) {
+        check(addresses.all { PublicOnlyDns.isPublicAddress(it) }) {
             "Private address blocked"
         }
         return uri.toASCIIString()

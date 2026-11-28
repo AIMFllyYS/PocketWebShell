@@ -38,4 +38,15 @@ class CleartextGateTest {
         assertTrue(CleartextGate.requiresPrompt(session, url))
         CleartextGate.forgetSession(other)
     }
+
+    @Test fun `malformed and underscore http urls fail closed instead of bypassing prompt`() {
+        val session = "browser-cleartext-failclosed"
+        CleartextGate.forgetSession(session)
+        assertTrue(CleartextGate.isCleartextHttp("http://sub_1.example.com/a|b"))
+        assertEquals("sub_1.example.com", CleartextGate.hostOf("http://sub_1.example.com/a|b"))
+        assertTrue(CleartextGate.requiresPrompt(session, "http://sub_1.example.com/a|b"))
+        assertTrue(CleartextGate.requiresPrompt(session, "http:///missing-host"))
+        assertFalse(CleartextGate.requiresPrompt(session, "https://sub_1.example.com/a|b"))
+        CleartextGate.forgetSession(session)
+    }
 }

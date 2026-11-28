@@ -90,7 +90,7 @@ fun BrowserScreen(
             viewModel.createTabForSession(
                 request.targetSessionId,
                 request.initialUrl ?: "about:blank",
-                activate = true,
+                activate = request.isUserGesture,
                 restoreStartUrlIfBlank = false,
             )
         },
@@ -165,11 +165,9 @@ fun BrowserScreen(
                 viewModel.openUrl(decision.normalized)
             }
             UrlRoute.EXTERNAL_INTENT -> runCatching {
-                val intent = if (decision.normalized.startsWith("intent:", ignoreCase = true)) {
-                    Intent.parseUri(decision.normalized, Intent.URI_INTENT_SCHEME)
-                } else Intent(Intent.ACTION_VIEW, android.net.Uri.parse(decision.normalized))
-                check(intent.component == null && intent.selector == null && intent.`package` == null)
-                check(intent.resolveActivity(context.packageManager) != null)
+                val intent = com.webshell.core.webengine.SafeIntentUriParser
+                    .parseExternalIntentOrNull(context, decision.normalized)
+                    ?: error("Blocked external intent")
                 if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(intent)
                 dismissOverlay()
@@ -191,7 +189,7 @@ fun BrowserScreen(
                 )
             } else {
                 val removing = currentUrl in bookmarkedUrls
-                viewModel.toggleBookmark(currentUrl, activeTab?.title.orEmpty())
+                viewModel.toggleBookmark(currentUrl, activeTab.title.orEmpty())
                 if (removing) {
                     BrowserNotice(
                         context.getString(R.string.browser_bookmark_removed),

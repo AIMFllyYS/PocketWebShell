@@ -38,21 +38,57 @@ class IncomingDocuments @Inject constructor(
     fun resolvePathInfo(uri: Uri, displayName: String?): IncomingResolvedPath =
         IncomingPathResolver.resolveInfo(context, uri, displayName)
 
-    fun queryDisplayName(uri: Uri): String? = runCatching {
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
+    fun isAllowedUri(uri: Uri): Boolean = when (uri.scheme?.lowercase()) {
+        "content" -> {
+            val authority = uri.authority
+            if (IncomingUriGuard.isOwnFileProviderAuthority(authority, context.packageName)) {
+                false
+            } else {
+                val resolvedPkg = authority?.let {
+                    runCatching { context.packageManager.resolveContentProvider(it, 0)?.packageName }.getOrNull()
+                }
+                resolvedPkg == null || !resolvedPkg.equals(context.packageName, ignoreCase = true)
+            }
         }
-    }.getOrNull() ?: uri.lastPathSegment?.let(com.webshell.core.data.IncomingSourceKey::decodeRepeated)
-
-    fun openStream(uri: Uri): InputStream? = when (uri.scheme?.lowercase()) {
-        "content" -> context.contentResolver.openInputStream(uri)
         "file" -> {
-            val path = uri.path ?: return null
-            val file = File(path).canonicalFile
-            file.takeIf { it.isFile }?.inputStream()
+            val path = uri.path ?: return false
+            val canonical = runCatching { File(path).canonicalFile }.getOrNull() ?: return false
+            canonical.isFile && IncomingUriGuard.isAllowedExternalFile(canonical, privateRoots())
         }
-        else -> null
+        else -> false
+    }
+
+    private fun privateRoots(): List<File> = listOfNotNull(
+        context.dataDir,
+        context.filesDir,
+        context.cacheDir,
+        context.codeCacheDir,
+        context.noBackupFilesDir,
+        context.externalCacheDir,
+        context.getExternalFilesDir(null),
+    )
+
+    fun queryDisplayName(uri: Uri): String? {
+        if (!isAllowedUri(uri)) return null
+        return runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
+            }
+        }.getOrNull() ?: uri.lastPathSegment?.let(com.webshell.core.data.IncomingSourceKey::decodeRepeated)
+    }
+
+    fun openStream(uri: Uri): InputStream? {
+        if (!isAllowedUri(uri)) return null
+        return when (uri.scheme?.lowercase()) {
+            "content" -> context.contentResolver.openInputStream(uri)
+            "file" -> {
+                val path = uri.path ?: return null
+                val file = File(path).canonicalFile
+                file.takeIf { it.isFile }?.inputStream()
+            }
+            else -> null
+        }
     }
 }
 

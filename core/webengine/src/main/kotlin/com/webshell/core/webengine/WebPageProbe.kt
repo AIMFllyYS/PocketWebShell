@@ -25,8 +25,13 @@ class WebPageProbe @Inject constructor(@ApplicationContext private val context: 
     data class Page(val url: String, val title: String, val icon: Bitmap?, val candidates: List<String>, val offlineReset: Boolean? = null)
 
     suspend fun fetch(url: String, resetOffline: Boolean = false, beforeLoad: () -> Unit = {}): Page? = withDataLock {
+        if (!resetOffline) {
+            val isSafeRemote = withContext(Dispatchers.IO) { isPublicWebProbeUrl(url) }
+            if (!isSafeRemote) return@withDataLock null
+        }
         try { withContext(Dispatchers.Main.immediate) {
             if (UrlRouter.classify(url).route != UrlRoute.WEB) return@withContext null
+            val initialIsHttps = url.trim().startsWith("https://", ignoreCase = true)
             beforeLoad()
             val view = WebView(context)
             var finished = false
@@ -45,8 +50,13 @@ class WebPageProbe @Inject constructor(@ApplicationContext private val context: 
                     override fun onReceivedIcon(view: WebView, bitmap: Bitmap) { icon = bitmap }
                 }
                 view.webViewClient = object : WebViewClient() {
-                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                        UrlRouter.classify(request.url.toString()).route != UrlRoute.WEB
+                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                        val nextUrl = request.url.toString()
+                        if (UrlRouter.classify(nextUrl).route != UrlRoute.WEB) return true
+                        if (initialIsHttps && nextUrl.startsWith("http://", ignoreCase = true)) return true
+                        if (isObviousPrivateHost(request.url.host)) return true
+                        return false
+                    }
                     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) { finished = false; failed = false; icon = null }
                     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
                         if (request.isForMainFrame) { failed = true; finished = true }
@@ -125,4 +135,46 @@ fun sameWebOrigin(a: String, b: String): Boolean = runCatching {
         return Triple(scheme, u.host.lowercase(), if (u.port != -1) u.port else if (scheme == "https") 443 else 80)
     }
     origin(a) == origin(b)
+}.getOrDefault(false)
+
+private fun isObviousPrivateHost(host: String?): Boolean {
+    val h = host?.trim()?.lowercase()?.removePrefix("[")?.removeSuffix("]") ?: return true
+    if (h.isEmpty() || h == "localhost" || h.endsWith(".localhost") || h.endsWith(".local")) return true
+    if (LocalWebHost.isLocalHost(h)) return true
+    return false
+}
+
+private fun isPublicWebProbeUrl(raw: String): Boolean = runCatching {
+    val uri = java.net.URI(raw.trim())
+    val scheme = uri.scheme?.lowercase() ?: return@runCatching false
+    // Do not auto-probe cleartext http:// without explicit CleartextGate confirmation.
+    if (scheme != "https") return@runCatching false
+    val host = uri.host ?: return@runCatching false
+    if (uri.userInfo != null || isObviousPrivateHost(host)) return@runCatching false
+    val addrs = java.net.InetAddress.getAllByName(host)
+    addrs.isNotEmpty() && addrs.all { addr ->
+        if (addr.isAnyLocalAddress || addr.isLoopbackAddress || addr.isLinkLocalAddress ||
+            addr.isSiteLocalAddress || addr.isMulticastAddress
+        ) return@all false
+        val b = addr.address
+        when (b.size) {
+            4 -> {
+                val b0 = b[0].toInt() and 0xFF
+                val b1 = b[1].toInt() and 0xFF
+                b0 != 0 && b0 != 10 && b0 != 127 &&
+                    !(b0 == 100 && b1 in 64..127) &&
+                    !(b0 == 169 && b1 == 254) &&
+                    !(b0 == 172 && b1 in 16..31) &&
+                    !(b0 == 192 && b1 == 168) &&
+                    !(b0 == 198 && (b1 == 18 || b1 == 19)) &&
+                    b0 < 224
+            }
+            16 -> {
+                val b0 = b[0].toInt() and 0xFF
+                val b1 = b[1].toInt() and 0xFF
+                (b0 and 0xFE) != 0xFC && !(b0 == 0xFE && (b1 and 0xC0) == 0x80) && b0 != 0xFF
+            }
+            else -> false
+        }
+    }
 }.getOrDefault(false)

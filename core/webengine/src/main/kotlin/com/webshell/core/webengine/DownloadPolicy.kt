@@ -14,13 +14,29 @@ object DownloadPolicy {
         cookie: String?,
     ): Map<String, String> = buildMap {
         userAgent?.takeIf { it.isNotBlank() }?.let { put("User-Agent", it) }
-        val targetHost = runCatching { URI(url).host }.getOrNull()
-        val refererHost = runCatching { URI(referer.orEmpty()).host }.getOrNull()
-        if (!referer.isNullOrBlank() && targetHost != null && targetHost.equals(refererHost, ignoreCase = true)) {
+        val targetUri = runCatching { URI(url) }.getOrNull()
+        val targetScheme = targetUri?.scheme?.lowercase()
+        val targetHost = targetUri?.host?.lowercase()
+        val refererUri = runCatching { URI(referer.orEmpty()) }.getOrNull()
+        val refererScheme = refererUri?.scheme?.lowercase()
+        val refererHost = refererUri?.host?.lowercase()
+        val isHttpsToHttpDowngrade = refererScheme == "https" && targetScheme == "http"
+        if (!referer.isNullOrBlank() &&
+            targetHost != null &&
+            targetHost == refererHost &&
+            !isHttpsToHttpDowngrade
+        ) {
             put("Referer", referer)
         }
-        // CookieManager already applies domain/path matching for the requested URL.
-        cookie?.takeIf { it.isNotBlank() }?.let { put("Cookie", it) }
+        // Do not attach shared cookies to public GitHub release downloads (which
+        // 302-redirect across domains to objects.githubusercontent.com) or on
+        // HTTPS -> HTTP downgrades.
+        val suppressCookie = isHttpsToHttpDowngrade ||
+            (targetHost != null && (targetHost == "github.com" || targetHost.endsWith(".github.com") ||
+                targetHost == "githubusercontent.com" || targetHost.endsWith(".githubusercontent.com")))
+        if (!suppressCookie) {
+            cookie?.takeIf { it.isNotBlank() }?.let { put("Cookie", it) }
+        }
     }
 
     fun safeFileName(raw: String): String {

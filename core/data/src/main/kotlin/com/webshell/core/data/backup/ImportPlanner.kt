@@ -2,6 +2,7 @@ package com.webshell.core.data.backup
 
 import com.webshell.core.data.HomeSlotAllocator
 import com.webshell.core.data.WebAppEntity
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.UUID
 
 /** 导入被拒绝的原因（在触碰任何数据之前返回）。 */
@@ -118,8 +119,35 @@ object ImportPlanner {
         return entries.ifEmpty { null }
     }
 
-    private fun isSupportedUrl(url: String): Boolean =
-        url.startsWith("http://") || url.startsWith("https://") || url.startsWith("local://")
+    private fun isSupportedUrl(url: String): Boolean {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty() || trimmed.any { it.isISOControl() || it.isWhitespace() }) return false
+        if (trimmed.startsWith("local://", ignoreCase = true)) {
+            val uri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return false
+            val host = uri.host?.lowercase() ?: return false
+            return uri.scheme.equals("local", ignoreCase = true) &&
+                uri.userInfo == null &&
+                uri.port == -1 &&
+                BackupImportGuard.isSafeZipEntryName(host)
+        }
+        val parsed = trimmed.toHttpUrlOrNull() ?: return false
+        if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return false
+        val host = parsed.host.lowercase()
+        val blockedLocal = (host == "appassets.androidplatform.net" && parsed.encodedPath.startsWith("/local/")) ||
+            host.endsWith(".local.appassets.androidplatform.net")
+        return host.isNotBlank() && !blockedLocal
+    }
+
+    private fun isSafeRemoteIconUrl(url: String): Boolean {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty() || trimmed.any { it.isISOControl() || it.isWhitespace() }) return false
+        val parsed = trimmed.toHttpUrlOrNull() ?: return false
+        if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return false
+        val host = parsed.host.lowercase()
+        val blockedLocal = host == "appassets.androidplatform.net" ||
+            host.endsWith(".local.appassets.androidplatform.net")
+        return host.isNotBlank() && !blockedLocal
+    }
 
     private fun displayTitle(app: BackupApp): String =
         app.title.ifBlank { hostOf(app.url) ?: DEFAULT_APP_NAME }
@@ -309,7 +337,7 @@ object ImportPlanner {
     ): PlannedApp {
         val app = entry.app
         val bundledIcon = app.iconUrl?.takeIf { it.startsWith(ICONS_PREFIX) }
-        val remoteIcon = app.iconUrl?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+        val remoteIcon = app.iconUrl?.takeIf(::isSafeRemoteIconUrl)
         val canCarryFiles = ctx.manifest.type == BackupType.FULL || ctx.manifest.type == BackupType.LAYOUT
         val localKey = if (canCarryFiles && app.isLocal) localAppKey(app) else null
         if (app.isLocal && (localKey == null || !ctx.manifest.includesLocalApps)) {
@@ -339,7 +367,9 @@ object ImportPlanner {
             folderName = folderName,
             folderCellIndex = folderCellIndex,
             siteShellNewWindowPolicy = app.siteShellNewWindowPolicy,
-            importSourceKey = app.importSourceKey,
+            // Do not import external importSourceKey values: a crafted backup must
+            // not hijack future external VIEW/SEND opens of unrelated local files.
+            importSourceKey = null,
         )
         return PlannedApp(
             entity = entity,

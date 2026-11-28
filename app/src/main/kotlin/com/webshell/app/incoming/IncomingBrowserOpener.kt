@@ -136,6 +136,7 @@ class IncomingBrowserOpener @Inject constructor(
         val uri = runCatching { candidate.uriString.toUri() }.getOrNull()
             ?: throw IncomingUnsupportedException()
         if (!IncomingIntentParser.isSupportedUri(candidate.uriString)) throw IncomingUnsupportedException()
+        if (!documents.isAllowedUri(uri)) throw IncomingUnsupportedException()
         documents.tryPersistRead(uri)
         val displayName = documents.queryDisplayName(uri)
         val resolved = documents.resolvePathInfo(uri, displayName)

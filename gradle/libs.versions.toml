@@ -14,9 +14,8 @@ hilt = "2.60.1"
 hiltNavigationCompose = "1.4.0"
 navigation3 = "1.1.7"
 coil = "3.6.0"
-okhttp = "5.5.0"
+okhttp = "5.5.1"
 jsoup = "1.23.2"
-pinyin4j = "2.5.1"
 work = "2.11.2"
 junit = "4.13.2"
 mockk = "1.14.11"
@@ -67,7 +66,6 @@ coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref 
 coil-network-okhttp = { group = "io.coil-kt.coil3", name = "coil-network-okhttp", version.ref = "coil" }
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp-android", version.ref = "okhttp" }
 jsoup = { group = "org.jsoup", name = "jsoup", version.ref = "jsoup" }
-pinyin4j = { group = "com.belerweb", name = "pinyin4j", version.ref = "pinyin4j" }
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version = "1.10.2" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version = "1.9.0" }
 

@@ -21,9 +21,11 @@ class AppLogSinkInstaller @Inject constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val started = AtomicBoolean(false)
+    private val insertCounter = java.util.concurrent.atomic.AtomicInteger(0)
 
     fun start() {
         if (!started.compareAndSet(false, true)) return
+        scope.launch { runCatching { logDao.trimToLatest(MAX_PERSISTED_ROWS) } }
         AppLog.entrySink = { entry ->
             scope.launch {
                 runCatching {
@@ -35,6 +37,9 @@ class AppLogSinkInstaller @Inject constructor(
                             message = entry.message,
                         ),
                     )
+                    if (insertCounter.incrementAndGet() % TRIM_INTERVAL == 0) {
+                        logDao.trimToLatest(MAX_PERSISTED_ROWS)
+                    }
                 }
             }
         }
@@ -44,22 +49,27 @@ class AppLogSinkInstaller @Inject constructor(
     private fun installCrashHandler() {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            // runBlocking 保证崩溃日志在进程死亡前落盘
+            // runBlocking 保证崩溃日志在进程死亡前落盘；仅记录异常类名与脱敏后的调用栈，
+            // 不记录可能含 URL 查询参数、Token 或私有路径的原始 throwable.message。
             runCatching {
-                val stack = android.util.Log.getStackTraceString(throwable).orEmpty()
+                val safeFrames = throwable.stackTrace.take(24).joinToString("\n") { "  at $it" }
                 runBlocking {
                     logDao.insert(
                         LogEntity(
                             timeMillis = System.currentTimeMillis(),
                             level = AppLog.Level.ERROR.name,
                             tag = "crash",
-                            message = "未捕获异常 @${thread.name}: " +
-                                "${throwable.javaClass.simpleName}: ${throwable.message}\n$stack",
+                            message = "未捕获异常 @${thread.name}: ${throwable.javaClass.name}\n$safeFrames",
                         ),
                     )
                 }
             }
             previous?.uncaughtException(thread, throwable)
         }
+    }
+
+    private companion object {
+        const val MAX_PERSISTED_ROWS = 2000
+        const val TRIM_INTERVAL = 50
     }
 }

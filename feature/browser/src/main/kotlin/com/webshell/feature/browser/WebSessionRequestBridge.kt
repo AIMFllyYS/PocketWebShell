@@ -70,6 +70,9 @@ fun rememberWebSessionRequests(
             captureUri != null -> if (result.resultCode == Activity.RESULT_OK) arrayOf(captureUri) else null
             else -> WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
         }
+        if (captureUri != null && (result.resultCode != Activity.RESULT_OK || !owner.available)) {
+            runCatching { context.contentResolver.delete(captureUri, null, null) }
+        }
         owner?.fileCallback?.onReceiveValue(uris)
         owner?.fileCallback = null
         owner?.sessionId?.let { WebViewPool.unprotect(it, WebViewPool.ProtectionReason.PENDING_FILE) }
@@ -115,13 +118,16 @@ fun rememberWebSessionRequests(
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        callback?.invoke(if (owner?.available == true) allowed else false, false)
+        callback?.invoke(if (owner.available) allowed else false, false)
         owner?.geolocationOrigin = null
         owner?.sessionId?.let { WebViewPool.unprotect(it, WebViewPool.ProtectionReason.PENDING_PERMISSION) }
     }
     SideEffect {
         requests.sessionId = sessionId
         requests.available = visible && sessionId != null
+        requests.onFileChooserCleared = {
+            if (owners.file === requests) owners.file = null
+        }
         requests.allowPermission = {
             val request = requests.permission
             if (request != null && requests.available) {
@@ -227,7 +233,12 @@ fun rememberWebSessionRequests(
                 }
             }
             override fun onPermissionRequested(request: PermissionRequest) {
-                if (!requests.available || !shouldPromptWebPermission(request.resources)) {
+                val origin = request.origin
+                val validHttpsOrigin = origin != null &&
+                    origin.scheme.equals("https", ignoreCase = true) &&
+                    !origin.host.isNullOrBlank() &&
+                    origin.userInfo == null
+                if (!requests.available || !validHttpsOrigin || !shouldPromptWebPermission(request.resources)) {
                     request.deny()
                     return
                 }
@@ -242,17 +253,22 @@ fun rememberWebSessionRequests(
                 }
             }
             override fun onGeolocationPrompt(origin: String, callback: (Boolean, Boolean) -> Unit) {
-                if (!requests.available || requests.geolocation != null || !origin.startsWith("https://", ignoreCase = true)) {
+                val parsed = runCatching { java.net.URI(origin.trim()) }.getOrNull()
+                val validOrigin = parsed != null &&
+                    parsed.scheme.equals("https", ignoreCase = true) &&
+                    !parsed.host.isNullOrBlank() &&
+                    parsed.userInfo == null
+                if (!requests.available || requests.geolocation != null || !validOrigin) {
                     callback(false, false); return
                 }
                 requests.geolocation = callback
-                requests.geolocationOrigin = origin
+                requests.geolocationOrigin = parsed.host
                 requests.sessionId?.let { WebViewPool.protect(it, WebViewPool.ProtectionReason.PENDING_PERMISSION) }
             }
-            override fun onSslError(url: String, error: String, proceed: () -> Unit) {
-                if (requests.available) requests.sslError = error
+            override fun onGeolocationPromptHidden() {
+                requests.denyGeolocation()
             }
-            override fun onSslError(url: String, error: String, proceed: () -> Unit, cancel: () -> Unit) {
+            override fun onSslError(url: String, error: String, cancel: () -> Unit) {
                 if (requests.available) { requests.sslError = error; requests.sslCancel = cancel } else cancel()
             }
             override fun onCleartextPrompt(url: String, proceed: () -> Unit, cancel: () -> Unit) {

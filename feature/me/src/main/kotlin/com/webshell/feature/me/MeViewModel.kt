@@ -301,19 +301,47 @@ class MeViewModel @Inject constructor(
         AppLog.log("me", "页面切换动效：$style")
     }
 
-    /** 把用户挑选的照片复制到应用私有目录并持久化路径（IO 在后台线程）。 */
+    /** 把用户挑选的照片有界复制到应用私有目录，校验为有效光栅图后持久化路径（IO 在后台线程）。 */
     fun setPhotoWallpaper(uri: Uri) = viewModelScope.launch {
         val path = withContext(Dispatchers.IO) {
-            runCatching {
-                val dir = File(context.filesDir, "wallpaper").apply { mkdirs() }
-                val target = File(dir, "wallpaper_${System.currentTimeMillis()}.jpg")
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    target.outputStream().use { output -> input.copyTo(output) }
-                } ?: return@runCatching null
+            val dir = File(context.filesDir, "wallpaper").apply { mkdirs() }
+            val target = File(dir, "wallpaper_${System.currentTimeMillis()}.jpg")
+            try {
+                val input = context.contentResolver.openInputStream(uri) ?: return@withContext null
+                var copied = 0L
+                val maxBytes = 20L * 1024L * 1024L
+                input.use { source ->
+                    target.outputStream().use { output ->
+                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                        while (true) {
+                            val n = source.read(buffer)
+                            if (n < 0) break
+                            copied += n
+                            if (copied > maxBytes) {
+                                target.delete()
+                                return@withContext null
+                            }
+                            output.write(buffer, 0, n)
+                        }
+                    }
+                }
+                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeFile(target.absolutePath, bounds)
+                val pixels = bounds.outWidth.toLong() * bounds.outHeight.toLong()
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0 || pixels > 100_000_000L) {
+                    target.delete()
+                    return@withContext null
+                }
                 // 只保留当前壁纸，避免私有目录无限增长
                 dir.listFiles()?.forEach { if (it.absolutePath != target.absolutePath) it.delete() }
                 target.absolutePath
-            }.getOrNull()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                target.delete()
+                throw cancelled
+            } catch (_: Exception) {
+                target.delete()
+                null
+            }
         } ?: return@launch
         settingsRepository.setPhotoWallpaperPath(path)
         settingsRepository.setThemeMode(com.webshell.core.data.THEME_MODE_PHOTO)

@@ -4,8 +4,17 @@ import com.webshell.core.webengine.LocalWebHost
 import com.webshell.core.webengine.UrlRouter
 
 internal fun isIncomingAssetUrl(url: String): Boolean {
-    val appId = LocalWebHost.localAppIdFromHttpsUrl(url) ?: return false
-    return appId.startsWith("tmp-")
+    val isolatedAppId = LocalWebHost.localAppIdFromHttpsUrl(url)
+    if (isolatedAppId != null) return isolatedAppId.startsWith("tmp-")
+    // Also recognize legacy apex AssetLoader URLs for imported temporary files.
+    return runCatching {
+        val uri = java.net.URI(url)
+        uri.scheme.equals("https", ignoreCase = true) &&
+            uri.host.equals(LocalWebHost.HOST, ignoreCase = true) &&
+            uri.userInfo == null &&
+            uri.port == -1 &&
+            uri.rawPath.orEmpty().startsWith("${LocalWebHost.LOCAL_PREFIX}tmp-")
+    }.getOrDefault(false)
 }
 
 internal fun String.stripScheme(): String =
