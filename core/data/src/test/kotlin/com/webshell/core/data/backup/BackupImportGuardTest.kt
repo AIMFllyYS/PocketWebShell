@@ -215,6 +215,62 @@ class BackupImportGuardTest {
         assertEquals(3, source.chunksRead)
     }
 
+    @Test
+    fun `readBytesBounded rejects oversize manifest`() {
+        val ok = BackupImportGuard.readBytesBounded(ByteArrayInputStream("{\"ok\":true}".toByteArray()), maxBytes = 32)
+        assertEquals("{\"ok\":true}", ok.toString(Charsets.UTF_8))
+        val error = assertThrows(IOException::class.java) {
+            BackupImportGuard.readBytesBounded(ByteArrayInputStream(ByteArray(64)), maxBytes = 32)
+        }
+        assertEquals(BackupImportGuard.OVERSIZE_MESSAGE, error.message)
+    }
+
+    @Test
+    fun `extraction budget enforces total byte cap and entry count cap`() {
+        val dir = createTempDirectory("pws-budget").toFile()
+        try {
+            val budget = BackupImportGuard.ExtractionBudget(maxTotalBytes = 40, maxEntries = 2)
+            val first = File(dir, "a.bin")
+            assertEquals(20L, BackupImportGuard.copyEntryBounded(ByteArrayInputStream(ByteArray(20)), first, budget))
+            val second = File(dir, "b.bin")
+            val overBytes = assertThrows(IOException::class.java) {
+                BackupImportGuard.copyEntryBounded(ByteArrayInputStream(ByteArray(25)), second, budget)
+            }
+            assertEquals(BackupImportGuard.OVERSIZE_MESSAGE, overBytes.message)
+            assertFalse(second.exists())
+
+            val countBudget = BackupImportGuard.ExtractionBudget(maxTotalBytes = 1024, maxEntries = 1)
+            val one = File(dir, "c.bin")
+            assertEquals(4L, BackupImportGuard.copyEntryBounded(ByteArrayInputStream(ByteArray(4)), one, countBudget))
+            val two = File(dir, "d.bin")
+            assertThrows(IOException::class.java) {
+                BackupImportGuard.copyEntryBounded(ByteArrayInputStream(ByteArray(4)), two, countBudget)
+            }
+            assertFalse(two.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `allowed local icon fence restricts bundling to icons or owning localapp dir`() {
+        val root = createTempDirectory("pws-icon-fence").toFile()
+        try {
+            val filesDir = File(root, "files").apply { mkdirs() }
+            val ownIcon = File(filesDir, "icons/auto_abc.png").apply { parentFile?.mkdirs(); writeText("png") }
+            val ownLocal = File(filesDir, "localapps/app-a/fav.png").apply { parentFile?.mkdirs(); writeText("png") }
+            val otherLocal = File(filesDir, "localapps/app-b/fav.png").apply { parentFile?.mkdirs(); writeText("png") }
+            val dbFile = File(root, "databases/webshell.db").apply { parentFile?.mkdirs(); writeText("db") }
+
+            assertTrue(BackupImportGuard.isAllowedLocalIconFile(ownIcon, filesDir, "app-a"))
+            assertTrue(BackupImportGuard.isAllowedLocalIconFile(ownLocal, filesDir, "app-a"))
+            assertFalse(BackupImportGuard.isAllowedLocalIconFile(otherLocal, filesDir, "app-a"))
+            assertFalse(BackupImportGuard.isAllowedLocalIconFile(dbFile, filesDir, "app-a"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     private fun assertRejected(name: String) {
         val root = createTempDirectory("pws-reject").toFile()
         val error = assertThrows(IOException::class.java) {

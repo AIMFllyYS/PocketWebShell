@@ -33,6 +33,8 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** 导入终局：Success=已落库；Rejected=计划器拒绝（未触碰任何数据）；Failure=IO/意外失败。 */
@@ -62,21 +64,26 @@ class BackupRepository @Inject constructor(
     private val siteIcons: com.webshell.core.data.SiteIconRepository,
 ) {
 
+    private val operationMutex = Mutex()
+
     // ---------- 导出 ----------
 
     /** @param folderId FOLDER 类型必填；导出文件位于 cacheDir/backup/。 */
-    suspend fun export(type: BackupType, folderId: String? = null): Result<File> = withContext(Dispatchers.IO) {
-        runCatching {
-            AppLog.log(TAG, "开始导出：$type")
-            if (type == BackupType.FULL) flushCookies()
-            val apps = webAppDao.observeAll().first()
-            val settings = settingsRepository.settings.first()
-            val bundle = ExportBuilder(type, apps, settings, folderId).build()
-            val file = writeArchive(type, bundle)
-            AppLog.log(TAG, "导出完成：${file.name}")
-            file
-        }.onFailure { AppLog.error(TAG, "导出失败（$type）：${it.message}") }
-    }
+    suspend fun export(type: BackupType, folderId: String? = null): Result<File> =
+        operationMutex.withLock {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    AppLog.log(TAG, "开始导出：$type")
+                    if (type == BackupType.FULL) flushCookies()
+                    val apps = webAppDao.observeAll().first()
+                    val settings = settingsRepository.settings.first()
+                    val bundle = ExportBuilder(type, apps, settings, folderId).build()
+                    val file = writeArchive(type, bundle)
+                    AppLog.log(TAG, "导出完成：${file.name}")
+                    file
+                }.onFailure { AppLog.error(TAG, "导出失败（$type）：${it.message}") }
+            }
+        }
 
     /** FULL 导出前把内存中的 Cookie 落盘；必须在主线程调用，失败仅降级不阻断。 */
     private suspend fun flushCookies() {
@@ -179,13 +186,13 @@ class BackupRepository @Inject constructor(
             )
         }
 
-        /** 本地图标打包为 icons/<appId>，返回归档路径；文件缺失时降级为无图标并记日志。 */
+        /** 本地图标打包为 icons/<appId>，返回归档路径；越界或文件缺失时降级为无图标并记日志。 */
         private fun bundleLocalIcon(entity: WebAppEntity): String? {
             val path = entity.iconUrl ?: return null
             if (!path.startsWith("/")) return null
             val source = File(path)
-            if (!source.isFile) {
-                AppLog.warn(TAG, "本地图标缺失，未打包：${entity.title}")
+            if (!source.isFile || !BackupImportGuard.isAllowedLocalIconFile(source, context.filesDir, entity.id)) {
+                AppLog.warn(TAG, "本地图标不可用或路径越界，未打包")
                 return null
             }
             val entryPath = "icons/${entity.id}"
@@ -225,6 +232,8 @@ class BackupRepository @Inject constructor(
 
     private fun writeArchive(type: BackupType, bundle: ExportBundle): File {
         val directory = File(context.cacheDir, "backup").apply { mkdirs() }
+        // Clean previous staged exports so old sensitive backups do not accumulate in cache/backup/.
+        directory.listFiles()?.forEach { old -> if (old.isFile) old.delete() }
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(bundle.manifest.exportedAt))
         val file = File(directory, "PocketWebShell-${type.name.lowercase(Locale.US)}-$stamp.${BackupCodec.FILE_EXTENSION}")
         ZipOutputStream(file.outputStream().buffered()).use { zip ->
@@ -275,48 +284,51 @@ class BackupRepository @Inject constructor(
      * 事务性导入：计划器拒绝则原样返回；先物化全部文件，任何致命失败在任何数据库写入之前返回，
      * 最后一次性 upsertAll。
      */
-    suspend fun import(uri: Uri, runtimeRestoreSupported: Boolean): ImportOutcome = withContext(Dispatchers.IO) {
-        try {
-            val tempCopy = copyToTemp(uri)
-            try {
-                if (!isZipArchive(tempCopy)) return@withContext ImportOutcome.Rejected(ImportRejection.NotBackupFile)
-                val manifest = try {
-                    readManifestEntry(tempCopy)
-                } catch (e: BackupFormatException) {
-                    return@withContext ImportOutcome.Rejected(
-                        when (e.reason) {
-                            BackupFormatException.Reason.NOT_BACKUP -> ImportRejection.NotBackupFile
-                            BackupFormatException.Reason.UNSUPPORTED_VERSION -> ImportRejection.UnsupportedVersion
-                            BackupFormatException.Reason.CORRUPTED -> ImportRejection.Corrupted
-                        },
-                    )
+    suspend fun import(uri: Uri, runtimeRestoreSupported: Boolean): ImportOutcome =
+        operationMutex.withLock {
+            withContext(Dispatchers.IO) {
+                try {
+                    val tempCopy = copyToTemp(uri)
+                    try {
+                        if (!isZipArchive(tempCopy)) return@withContext ImportOutcome.Rejected(ImportRejection.NotBackupFile)
+                        val manifest = try {
+                            readManifestEntry(tempCopy)
+                        } catch (e: BackupFormatException) {
+                            return@withContext ImportOutcome.Rejected(
+                                when (e.reason) {
+                                    BackupFormatException.Reason.NOT_BACKUP -> ImportRejection.NotBackupFile
+                                    BackupFormatException.Reason.UNSUPPORTED_VERSION -> ImportRejection.UnsupportedVersion
+                                    BackupFormatException.Reason.CORRUPTED -> ImportRejection.Corrupted
+                                },
+                            )
+                        }
+                        val existing = webAppDao.observeAll().first()
+                        val settings = settingsRepository.settings.first()
+                        val capacity = (settings.gridColumns * settings.gridRows).coerceAtLeast(1)
+                        val plan = when (
+                            val result = ImportPlanner.plan(
+                                manifest = manifest,
+                                existing = existing,
+                                pageCapacity = capacity,
+                                autoArrange = settings.autoArrangeHome,
+                                runtimeRestoreSupported = runtimeRestoreSupported,
+                            )
+                        ) {
+                            is Either.Left -> return@withContext ImportOutcome.Rejected(result.value)
+                            is Either.Right -> result.value
+                        }
+                        executePlan(tempCopy, plan)
+                    } finally {
+                        tempCopy.delete()
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (e: Exception) {
+                    AppLog.error(TAG, "导入失败：${e.message}")
+                    ImportOutcome.Failure(e.message ?: "导入失败")
                 }
-                val existing = webAppDao.observeAll().first()
-                val settings = settingsRepository.settings.first()
-                val capacity = (settings.gridColumns * settings.gridRows).coerceAtLeast(1)
-                val plan = when (
-                    val result = ImportPlanner.plan(
-                        manifest = manifest,
-                        existing = existing,
-                        pageCapacity = capacity,
-                        autoArrange = settings.autoArrangeHome,
-                        runtimeRestoreSupported = runtimeRestoreSupported,
-                    )
-                ) {
-                    is Either.Left -> return@withContext ImportOutcome.Rejected(result.value)
-                    is Either.Right -> result.value
-                }
-                executePlan(tempCopy, plan)
-            } finally {
-                tempCopy.delete()
             }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            AppLog.error(TAG, "导入失败：${e.message}")
-            ImportOutcome.Failure(e.message ?: "导入失败")
         }
-    }
 
     /** 先按上限拷进缓存，再校验清单。超限删除临时文件；失败原因是固定文案，不包含 URI。 */
     private fun copyToTemp(uri: Uri): File {
@@ -344,7 +356,10 @@ class BackupRepository @Inject constructor(
         ZipFile(zipFile).use { zip ->
             val entry = zip.getEntry(BackupCodec.MANIFEST_ENTRY)
                 ?: throw BackupFormatException("不是 PocketWebShell 备份文件", BackupFormatException.Reason.NOT_BACKUP)
-            val json = zip.getInputStream(entry).readBytes().toString(Charsets.UTF_8)
+            val json = BackupImportGuard.readBytesBounded(
+                zip.getInputStream(entry),
+                BackupImportGuard.MAX_MANIFEST_BYTES,
+            ).toString(Charsets.UTF_8)
             return BackupCodec.decode(json)
         }
     }
@@ -353,10 +368,16 @@ class BackupRepository @Inject constructor(
     private suspend fun executePlan(zipSource: File, plan: ImportPlan): ImportOutcome {
         val warnings = plan.warnings.toMutableList()
         val stagingRoot = File(context.cacheDir, "backup-import-${UUID.randomUUID()}")
-        // 第一阶段：全部物化到暂存区，任何致命失败都在数据库写入之前
+        // 第一阶段：全部物化到暂存区，共享解压字节与条目预算（防 Zip Bomb 与同键二次放大）
         val staged: List<StagedApp> = try {
             ZipFile(zipSource).use { zip ->
-                plan.apps.map { planned -> stageFiles(zip, stagingRoot, planned, warnings) }
+                val allFileEntries = zip.entries().toList().filter { !it.isDirectory && !it.name.endsWith("/") }
+                val budget = BackupImportGuard.ExtractionBudget()
+                val seenLocalKeys = HashSet<String>()
+                val seenProfileKeys = HashSet<String>()
+                plan.apps.map { planned ->
+                    stageFiles(zip, allFileEntries, stagingRoot, planned, budget, seenLocalKeys, seenProfileKeys, warnings)
+                }
             }
         } catch (e: Exception) {
             stagingRoot.deleteRecursively()
@@ -376,7 +397,7 @@ class BackupRepository @Inject constructor(
         // 第三阶段：单次全量落库；失败则尽力删除已落位文件
         return try {
             webAppDao.upsertAll(finalEntities)
-            plan.apps.forEach { siteIcons.markCustom(it.entity.id, it.customIcon) }
+            plan.apps.forEach { runCatching { siteIcons.markCustom(it.entity.id, it.customIcon) } }
             stagingRoot.deleteRecursively()
             AppLog.log(TAG, "导入完成：${plan.apps.size} 个应用、${plan.folderCount} 个文件夹（${plan.type}）")
             ImportOutcome.Success(
@@ -402,15 +423,22 @@ class BackupRepository @Inject constructor(
     )
 
     /**
-     * 物化单个应用的随包文件到暂存区；条目缺失只降级（警告），IO 异常上抛（整体失败）。
+     * 物化单个应用的随包文件到暂存区；条目缺失只降级（警告），IO/超限/重复键异常上抛（整体失败）。
      */
     private fun stageFiles(
         zip: ZipFile,
+        allFileEntries: List<ZipEntry>,
         stagingRoot: File,
         planned: PlannedApp,
+        budget: BackupImportGuard.ExtractionBudget,
+        seenLocalKeys: MutableSet<String>,
+        seenProfileKeys: MutableSet<String>,
         warnings: MutableList<String>,
     ): StagedApp {
         val stagedIcon = planned.bundledIconArchivePath?.let { archivePath ->
+            if (!BackupImportGuard.isSafeZipEntryName(archivePath)) {
+                throw IOException(BackupImportGuard.UNSAFE_PATH_MESSAGE)
+            }
             val entry = zip.getEntry(archivePath)
             if (entry == null) {
                 warnings += "「${planned.entity.title}」的图标未包含在备份中"
@@ -419,18 +447,24 @@ class BackupRepository @Inject constructor(
                 val prefix = if (planned.customIcon) "icon_" else "auto_"
                 val target = File(stagingRoot, "icons/${prefix}${UUID.randomUUID()}.img")
                 target.parentFile?.mkdirs()
-                zip.getInputStream(entry).use { input -> target.outputStream().use { input.copyTo(it) } }
+                BackupImportGuard.copyEntryBounded(
+                    zip.getInputStream(entry),
+                    target,
+                    budget,
+                    maxEntryBytes = BackupImportGuard.MAX_ICON_BYTES,
+                )
                 target
             }
         }
         val stagedLocalApp = planned.localAppSourceKey?.let { key ->
+            if (!seenLocalKeys.add(key)) throw IOException(BackupImportGuard.UNSAFE_PATH_MESSAGE)
             val target = File(stagingRoot, "localapps/${planned.entity.id}")
-            // 计划器已就缺失的本地网页文件给出警告
-            if (extractTree(zip, "localapps/$key/", target)) target else null
+            if (extractTree(zip, allFileEntries, "localapps/$key/", target, budget)) target else null
         }
         val stagedProfile = planned.runtimeProfileKey?.let { key ->
+            if (!seenProfileKeys.add(key)) throw IOException(BackupImportGuard.UNSAFE_PATH_MESSAGE)
             val target = File(stagingRoot, "profiles/${planned.entity.id}")
-            if (extractTree(zip, "profiles/$key/", target)) {
+            if (extractTree(zip, allFileEntries, "profiles/$key/", target, budget)) {
                 target
             } else {
                 warnings += "「${planned.entity.title}」的运行数据未包含在备份中"
@@ -475,23 +509,28 @@ class BackupRepository @Inject constructor(
         return entity
     }
 
-    /** 同卷优先 rename，跨卷回退 copy+delete。 */
+    /** 同卷优先 rename，跨卷回退 copy+delete；失败时清理半写目标。 */
     private fun moveTree(source: File, target: File) {
         if (source.renameTo(target)) return
-        if (!source.copyRecursively(target, overwrite = false)) throw IOException("无法写入 ${target.name}")
+        if (!source.copyRecursively(target, overwrite = false)) {
+            target.deleteRecursively()
+            throw IOException("无法写入 ${target.name}")
+        }
         source.deleteRecursively()
     }
 
     /**
      * 解压 zip 中 prefix 下的全部文件到 target。
-     * 没有文件条目时返回 false（这棵树不在包里）。
-     * 先校验全部条目名和 canonical 目的地，通过后才写文件；名字不安全时不写这棵树，
-     * 并抛出 [IOException]，由导入流程记为 Failure，而不是当成缺树继续。
+     * 先校验全部条目名和 canonical 目的地，再按共享 [budget] 有界解压。
      */
-    private fun extractTree(zip: ZipFile, prefix: String, target: File): Boolean {
-        val entries = zip.entries().toList().filter { entry ->
-            !entry.isDirectory && !entry.name.endsWith("/") && entry.name.startsWith(prefix)
-        }
+    private fun extractTree(
+        zip: ZipFile,
+        allFileEntries: List<ZipEntry>,
+        prefix: String,
+        target: File,
+        budget: BackupImportGuard.ExtractionBudget,
+    ): Boolean {
+        val entries = allFileEntries.filter { it.name.startsWith(prefix) }
         if (entries.isEmpty()) return false
         val destinations = BackupImportGuard.resolveTree(
             target,
@@ -500,7 +539,7 @@ class BackupRepository @Inject constructor(
         if (destinations.size != entries.size) throw IOException(BackupImportGuard.UNSAFE_PATH_MESSAGE)
         for ((entry, out) in entries.zip(destinations)) {
             out.parentFile?.mkdirs()
-            zip.getInputStream(entry).use { input -> out.outputStream().use { input.copyTo(it) } }
+            BackupImportGuard.copyEntryBounded(zip.getInputStream(entry), out, budget)
         }
         return true
     }

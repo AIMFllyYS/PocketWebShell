@@ -118,8 +118,33 @@ object ImportPlanner {
         return entries.ifEmpty { null }
     }
 
-    private fun isSupportedUrl(url: String): Boolean =
-        url.startsWith("http://") || url.startsWith("https://") || url.startsWith("local://")
+    private fun isSupportedUrl(url: String): Boolean {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty() || trimmed.any { it.isISOControl() || it.isWhitespace() }) return false
+        val uri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return false
+        val scheme = uri.scheme?.lowercase() ?: return false
+        val host = uri.host?.lowercase() ?: return false
+        if (host.isBlank() || uri.userInfo != null) return false
+        return when (scheme) {
+            "http", "https" -> {
+                val blockedLocal = (host == "appassets.androidplatform.net" && uri.path.orEmpty().startsWith("/local/")) ||
+                    host.endsWith(".local.appassets.androidplatform.net")
+                !blockedLocal && (uri.port == -1 || uri.port in 1..65535)
+            }
+            "local" -> uri.port == -1 && BackupImportGuard.isSafeZipEntryName(host)
+            else -> false
+        }
+    }
+
+    private fun isSafeRemoteIconUrl(url: String): Boolean {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty() || trimmed.any { it.isISOControl() || it.isWhitespace() }) return false
+        val uri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return false
+        val scheme = uri.scheme?.lowercase() ?: return false
+        if (scheme != "http" && scheme != "https") return false
+        val host = uri.host?.lowercase() ?: return false
+        return host.isNotBlank() && uri.userInfo == null && (uri.port == -1 || uri.port in 1..65535)
+    }
 
     private fun displayTitle(app: BackupApp): String =
         app.title.ifBlank { hostOf(app.url) ?: DEFAULT_APP_NAME }
@@ -309,7 +334,7 @@ object ImportPlanner {
     ): PlannedApp {
         val app = entry.app
         val bundledIcon = app.iconUrl?.takeIf { it.startsWith(ICONS_PREFIX) }
-        val remoteIcon = app.iconUrl?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+        val remoteIcon = app.iconUrl?.takeIf(::isSafeRemoteIconUrl)
         val canCarryFiles = ctx.manifest.type == BackupType.FULL || ctx.manifest.type == BackupType.LAYOUT
         val localKey = if (canCarryFiles && app.isLocal) localAppKey(app) else null
         if (app.isLocal && (localKey == null || !ctx.manifest.includesLocalApps)) {
@@ -339,7 +364,9 @@ object ImportPlanner {
             folderName = folderName,
             folderCellIndex = folderCellIndex,
             siteShellNewWindowPolicy = app.siteShellNewWindowPolicy,
-            importSourceKey = app.importSourceKey,
+            // Do not import external importSourceKey values: a crafted backup must
+            // not hijack future external VIEW/SEND opens of unrelated local files.
+            importSourceKey = null,
         )
         return PlannedApp(
             entity = entity,
