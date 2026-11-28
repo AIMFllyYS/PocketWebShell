@@ -4,11 +4,34 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.68] - 2026-11-28
+
+安全审查加固、架构文档治理与开源供应链基线：关闭备份导入与 WebView 导航安全缺口，拆分超长宿主文件，并补齐威胁模型、依赖许可证审计与 CycloneDX SBOM。
+
+### Added
+
+- 新增 2026-11-16 安全审查记录与加固追踪（`docs/security/01~05`）、文档索引与生命周期规范（`docs/README.md`、`docs/DOC-LIFECYCLE.md`、`docs/CODING-STANDARDS.md`、`docs/core-browser-session.md`）。
+- 新增第三方依赖许可证兼容性审计报告（`docs/LICENSE-AUDIT.md`）、评审核验指南（`docs/EVALUATION.md`）及 CycloneDX 1.6 运行期依赖 SBOM（`docs/security/sbom-v0.1.68.cdx.json`，接入 `org.cyclonedx.bom` 3.6.1 仅扫描 `:app:releaseRuntimeClasspath`）。
+- 新增 Android 系统备份排除规则（`backup_rules.xml`、`data_extraction_rules.xml`），云备份与换机传输排除 `app_webview` 与旧 Cookie 数据库。
+- 新增备份导入守卫（`BackupImportGuard`）与主框架导航守卫（`ShellNavigation`）及其单元测试。
+
+### Changed
+
+- 升级 `SECURITY.md`，按实际代码对齐发行界面不调用 `SslErrorHandler.proceed()` 的真实边界，补充标准 In-Scope / Out-of-Scope Threat Model。
+- 拆分 `ShellWebView`、`WebSessionRequests`、`StorageManagementPage`、`GlobalDownloadHost`、`HomeScreen`、`HtmlFilePickerScreen`、`UpdateLogScreen` 等超长文件并清理死代码，保持主屏与会话不变量不变。
+- 应用内「导出全部数据」仍包含 Cookie 与网站存储，并在导出提示与隐私说明两处明确写明。
+
 ### Fixed
 
-- 导入备份时拒绝路径穿越，并在拷贝进缓存前限制为 512 MiB。
-- Android 系统备份和换机传输不再包含 WebView Cookie 与网站存储。应用内「导出全部数据」仍包含这些内容，并在说明里写明。
-- 主框架不再加载 `data:` 和 `blob:` 文档。桌面探针和没有 host 的地址不再把页面内容写入日志。
+- 导入备份时拒绝 zip 路径穿越（F1），并在拷贝进缓存前限制为 512 MiB（F6）。
+- Android 系统备份和换机传输不再包含 WebView Cookie 与网站存储（F2）。
+- 主框架不再加载 `data:` 和 `blob:` 文档（W1，子资源保持正常）；`intent://` 派发前剥离 URI 授权 flag 与 `clipData` 并拒绝嵌套 Intent（W4）。
+- 桌面探针与没有 host 的地址不再把页面文本或完整路径前缀写入可导出日志（F7、F8）。
+
+### Testing
+
+- `testDebugUnitTest :app:assembleDebug`（83 个测试套、单元测试合计 428 项，0 失败；Windows 非管理员环境下按 `Assume` 跳过 1 项需 POSIX symlink 特权的用例，并新增全平台 sibling-prefix 越界边界单测；待真机试装 `0.1.68-debug` 与 `:app:connectedDebugAndroidTest` 回归）
+- `:app:cyclonedxDirectBom`（生成 CycloneDX 1.6 运行期 SBOM：`docs/security/sbom-v0.1.68.cdx.json`，共 241 个组件）
 
 ## [0.1.67] - 2026-10-22
 

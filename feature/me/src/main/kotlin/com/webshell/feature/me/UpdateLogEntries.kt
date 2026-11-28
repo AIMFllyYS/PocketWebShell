@@ -12,6 +12,15 @@ internal const val UPDATE_PAGE_SIZE = 20
 
 internal val updateEntries = listOf(
     UpdateEntry(
+        version = "0.1.68",
+        date = "2026-11-28",
+        highlights = listOf(
+            "安全加固：备份导入新增路径穿越校验与 512 MiB 上限，系统备份与换机传输排除 WebView Cookie 与网站数据",
+            "安全加固：拦截主框架打开 data:/blob: 文档，外部 intent:// 剥离 URI 授权并拒绝嵌套 Intent，桌面探针与无 host 日志脱敏",
+            "架构与开源治理：拆分超长模块与清理死代码，补齐威胁模型、第三方依赖许可证审计与 CycloneDX SBOM",
+        ),
+    ),
+    UpdateEntry(
         version = "0.1.67",
         date = "2026-10-22",
         highlights = listOf(

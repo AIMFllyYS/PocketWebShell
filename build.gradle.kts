@@ -5,4 +5,10 @@ plugins {
     alias(libs.plugins.kotlin.serialization) apply false
     alias(libs.plugins.ksp) apply false
     alias(libs.plugins.hilt) apply false
+    alias(libs.plugins.cyclonedx) apply false
+}
+
+allprojects {
+    group = "com.webshell"
+    version = "0.1.68"
 }
