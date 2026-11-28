@@ -4,6 +4,7 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -13,6 +14,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeNoException
 import org.junit.Test
 
 class BackupImportGuardTest {
@@ -87,18 +89,45 @@ class BackupImportGuardTest {
         val root = createTempDirectory("pws-zip-root").toFile()
         val outside = createTempDirectory("pws-zip-outside").toFile()
         val link = File(root, "alias")
-        Files.createSymbolicLink(link.toPath(), outside.toPath())
-        val escaped = File(root, "alias/secret.txt").canonicalFile
-        assertEquals(File(outside, "secret.txt").canonicalFile, escaped)
-        assertFalse(escaped.toPath().startsWith(root.canonicalFile.toPath()))
-        assertTrue(BackupImportGuard.isSafeZipEntryName("alias/secret.txt"))
+        try {
+            try {
+                Files.createSymbolicLink(link.toPath(), outside.toPath())
+            } catch (e: FileSystemException) {
+                // Non-admin Windows without Developer Mode cannot create POSIX symlinks
+                // (and JDK File.canonicalFile does not dereference NTFS directory junctions).
+                assumeNoException("OS requires symlink privilege for canonical escape test", e)
+            }
+            val escaped = File(root, "alias/secret.txt").canonicalFile
+            assertEquals(File(outside, "secret.txt").canonicalFile, escaped)
+            assertFalse(escaped.toPath().startsWith(root.canonicalFile.toPath()))
+            assertTrue(BackupImportGuard.isSafeZipEntryName("alias/secret.txt"))
 
-        val error = assertThrows(IOException::class.java) {
-            BackupImportGuard.resolveTree(root, listOf("alias/secret.txt"))
+            val error = assertThrows(IOException::class.java) {
+                BackupImportGuard.resolveTree(root, listOf("alias/secret.txt"))
+            }
+            assertEquals(BackupImportGuard.UNSAFE_PATH_MESSAGE, error.message)
+            assertFalse(File(outside, "secret.txt").exists())
+            assertFalse(File(root, "alias/secret.txt").exists())
+        } finally {
+            Files.deleteIfExists(link.toPath())
+            root.deleteRecursively()
+            outside.deleteRecursively()
         }
-        assertEquals(BackupImportGuard.UNSAFE_PATH_MESSAGE, error.message)
-        assertFalse(File(outside, "secret.txt").exists())
-        assertFalse(File(root, "alias/secret.txt").exists())
+    }
+
+    @Test
+    fun `strictly inside boundary rejects root itself and sibling prefix directories`() {
+        val parent = createTempDirectory("pws-boundary").toFile()
+        try {
+            val root = File(parent, "tree").canonicalFile
+            val sibling = File(parent, "tree-evil/secret.txt").canonicalFile
+            val child = File(root, "assets/index.html").canonicalFile
+            assertFalse(BackupImportGuard.isStrictlyInside(root, root))
+            assertFalse(BackupImportGuard.isStrictlyInside(sibling, root))
+            assertTrue(BackupImportGuard.isStrictlyInside(child, root))
+        } finally {
+            parent.deleteRecursively()
+        }
     }
 
     @Test

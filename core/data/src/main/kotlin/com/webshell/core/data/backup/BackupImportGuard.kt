@@ -164,7 +164,7 @@ internal object BackupImportGuard {
         else -> -1
     }
 
-    private fun isStrictlyInside(child: File, root: File): Boolean {
+    internal fun isStrictlyInside(child: File, root: File): Boolean {
         val childPath = child.toPath()
         val rootPath = root.toPath()
         return childPath != rootPath && childPath.startsWith(rootPath)
