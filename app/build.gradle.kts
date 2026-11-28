@@ -3,6 +3,7 @@ plugins {
     alias(libs.plugins.kotlin.compose.compiler)
     alias(libs.plugins.hilt)
     alias(libs.plugins.ksp)
+    alias(libs.plugins.cyclonedx)
 }
 
 val releaseStorePath = providers.environmentVariable("POCKET_WEBSHELL_KEYSTORE_PATH").orNull
@@ -30,8 +31,8 @@ android {
         minSdk = 29
         targetSdk = 36
         // 版本计数已重置，规则见 docs/VERSIONING.md
-        versionCode = 68
-        versionName = "0.1.67"
+        versionCode = 69
+        versionName = "0.1.68"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -113,4 +114,11 @@ dependencies {
     androidTestImplementation(libs.androidx.datastore.preferences)
     androidTestImplementation(libs.junit)
     testImplementation(libs.junit)
+}
+
+tasks.cyclonedxDirectBom {
+    includeConfigs = listOf("releaseRuntimeClasspath")
+    projectType = org.cyclonedx.model.Component.Type.APPLICATION
+    jsonOutput.set(layout.buildDirectory.file("reports/cyclonedx/bom.json"))
+    xmlOutput.unsetConvention()
 }
