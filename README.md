@@ -163,6 +163,8 @@ dist/PocketWebShell-<versionName>-debug.apk.sha256
 - [docs/PERFORMANCE.md](docs/PERFORMANCE.md)：模糊、手势和图片预算。
 - [docs/WEB-TOP-INSETS.md](docs/WEB-TOP-INSETS.md)：网页顶部避让的三种模式。
 - [docs/OPEN-SOURCE.md](docs/OPEN-SOURCE.md)：校园开源说明、copyleft 含义与贡献入口。
+- [docs/LICENSE-AUDIT.md](docs/LICENSE-AUDIT.md)：第三方依赖许可证兼容审计与 CycloneDX SBOM 说明。
+- [docs/EVALUATION.md](docs/EVALUATION.md)：评审核验与 5 分钟复现指南（构建、验签与核心源码索引）。
 - [docs/legal/PRIVACY.md](docs/legal/PRIVACY.md) / [docs/legal/TERMS.md](docs/legal/TERMS.md)：个人信息处理规则与使用说明。
 
 ## License

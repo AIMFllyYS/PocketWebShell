@@ -33,6 +33,8 @@
 | [OPS.md](OPS.md) | 正式发布后的打包、上传与冒烟。公开文本不得写入密钥、服务器地址或密钥库文件名 |
 | [WEBSITE.md](WEBSITE.md) | 每次正式 Release 之后同步官网。debug 迭代不触发 |
 | [OPEN-SOURCE.md](OPEN-SOURCE.md) | 校园贡献说明与 GPL 入口 |
+| [LICENSE-AUDIT.md](LICENSE-AUDIT.md) | 第三方直接与传递依赖许可证兼容性审计与 SBOM 说明 |
+| [EVALUATION.md](EVALUATION.md) | 评审与安全审计 5 分钟复现、验签与核心源码索引 |
 | [../README.md](../README.md) | 面向使用者的功能、架构图和快速开始 |
 
 ## 补充规格

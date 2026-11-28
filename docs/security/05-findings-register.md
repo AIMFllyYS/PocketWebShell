@@ -54,6 +54,7 @@
 | W4 | 部分已修。派发前去掉四个 URI 授权 flag 和 clip data，嵌套 Intent extra 直接拒绝。普通字符串 extra 保留，避免拆掉正常深链。 |
 | W2 | 未改行为。设置文案已经写明「覆盖当前应用」和「没有返回历史」。 |
 | F3、F5、W3、W5、W6、F9、W7、W8、W9 | 未改。它们是权限模型、已有回查、或规格里接受的边界。 |
+| 供应链许可与 SBOM（0.1.68 增补） | 已补齐依赖许可证兼容性审计与 CycloneDX 1.6 运行期 SBOM（见 `docs/LICENSE-AUDIT.md` 与 `docs/security/sbom-v0.1.68.cdx.json`）；自动化 CVE 连续扫描仍保留为后续 CI 规划项。 |
 
 ## 审查当时的建议顺序
 
