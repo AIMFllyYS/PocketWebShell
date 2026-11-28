@@ -152,6 +152,9 @@ class DownloadRepository @Inject constructor(
         )
         scope.launch {
             val publicUri = copyToPublicDownloads(uri, name)
+            if (publicUri != null) {
+                runCatching { context.contentResolver.delete(uri, null, null) }
+            }
             upsert(
                 DownloadItem(
                     id = id,
@@ -173,7 +176,10 @@ class DownloadRepository @Inject constructor(
             upsert(updated, surface = true)
         } else {
             val existing = synchronized(lock) { _items.value.find { it.id == id } }
-            if (existing != null) {
+            if (existing != null &&
+                existing.status != DownloadStatus.Success &&
+                existing.status != DownloadStatus.Failed
+            ) {
                 AppLog.warn(TAG, "失败 name=${existing.displayName} id=$id")
                 upsert(existing.copy(status = DownloadStatus.Failed), surface = true)
             }
@@ -405,12 +411,26 @@ class DownloadRepository @Inject constructor(
         cookie: String?,
     ): Map<String, String> = buildMap {
         userAgent?.takeIf { it.isNotBlank() }?.let { put("User-Agent", it) }
-        val targetHost = runCatching { URI(url).host }.getOrNull()
-        val refererHost = runCatching { URI(referer.orEmpty()).host }.getOrNull()
-        if (!referer.isNullOrBlank() && targetHost != null && targetHost.equals(refererHost, ignoreCase = true)) {
+        val targetUri = runCatching { URI(url) }.getOrNull()
+        val targetScheme = targetUri?.scheme?.lowercase()
+        val targetHost = targetUri?.host?.lowercase()
+        val refererUri = runCatching { URI(referer.orEmpty()) }.getOrNull()
+        val refererScheme = refererUri?.scheme?.lowercase()
+        val refererHost = refererUri?.host?.lowercase()
+        val isHttpsToHttpDowngrade = refererScheme == "https" && targetScheme == "http"
+        if (!referer.isNullOrBlank() &&
+            targetHost != null &&
+            targetHost == refererHost &&
+            !isHttpsToHttpDowngrade
+        ) {
             put("Referer", referer)
         }
-        cookie?.takeIf { it.isNotBlank() }?.let { put("Cookie", it) }
+        val suppressCookie = isHttpsToHttpDowngrade ||
+            (targetHost != null && (targetHost == "github.com" || targetHost.endsWith(".github.com") ||
+                targetHost == "githubusercontent.com" || targetHost.endsWith(".githubusercontent.com")))
+        if (!suppressCookie) {
+            cookie?.takeIf { it.isNotBlank() }?.let { put("Cookie", it) }
+        }
     }
 
     private companion object {

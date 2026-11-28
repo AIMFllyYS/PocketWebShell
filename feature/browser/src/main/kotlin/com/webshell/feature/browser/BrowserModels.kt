@@ -33,28 +33,41 @@ data class BrowserTab(
     /** Normalized incoming identity; never a WebView URL. */
     val sourceKey: String? = null,
 ) {
-    fun addressChrome(): String = when (kind) {
-        BrowserTabKind.WEB -> url.takeUnless { it.isBlank() || it == "about:blank" }.orEmpty()
-        else -> IncomingSourceKey.addressLabel(displayPath, title, url)
+    fun isStillOnLocalDocument(): Boolean = when (kind) {
+        BrowserTabKind.WEB -> false
+        BrowserTabKind.INCOMING_MARKDOWN -> true
+        BrowserTabKind.INCOMING_HTML ->
+            localAppId != null &&
+                com.webshell.core.webengine.LocalWebHost.localAppIdFromHttpsUrl(url) == localAppId
     }
 
-    fun secondaryLabel(): String = displayPath?.takeIf { it.isNotBlank() } ?: url.stripScheme()
+    fun addressChrome(): String = if (kind == BrowserTabKind.WEB || !isStillOnLocalDocument()) {
+        url.takeUnless { it.isBlank() || it == "about:blank" }.orEmpty()
+    } else {
+        IncomingSourceKey.addressLabel(displayPath, title, url)
+    }
+
+    fun secondaryLabel(): String = if (isStillOnLocalDocument()) {
+        displayPath?.takeIf { it.isNotBlank() } ?: url.stripScheme()
+    } else {
+        url.stripScheme()
+    }
 
     fun canBookmark(): Boolean =
-        kind == BrowserTabKind.WEB &&
+        (kind == BrowserTabKind.WEB || !isStillOnLocalDocument()) &&
             url.isNotBlank() &&
             url != "about:blank" &&
             !isIncomingAssetUrl(url)
 
-    fun canMakeApp(): Boolean = when (kind) {
-        BrowserTabKind.WEB -> canBookmark() && runCatching {
+    fun canMakeApp(): Boolean = when {
+        kind == BrowserTabKind.WEB || !isStillOnLocalDocument() -> canBookmark() && runCatching {
             val uri = java.net.URI(url)
             uri.scheme.lowercase() in setOf("http", "https") && !uri.host.isNullOrBlank()
         }.getOrDefault(false)
         else -> localAppId != null
     }
 
-    fun canEditAddress(): Boolean = kind == BrowserTabKind.WEB
+    fun canEditAddress(): Boolean = kind == BrowserTabKind.WEB || !isStillOnLocalDocument()
 }
 
 enum class BrowserLoadError { NETWORK, INSECURE_HTTP, RENDERER_RECOVERING }

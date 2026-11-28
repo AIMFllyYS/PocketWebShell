@@ -288,11 +288,12 @@ class BrowserViewModel @Inject constructor(
                     captureThumbnail(tabId, url)
                     val tab = _tabs.value.firstOrNull { it.tabId == tabId }
                     if (tab?.kind == BrowserTabKind.INCOMING_HTML &&
+                        tab.isStillOnLocalDocument() &&
                         !url.equals("about:blank", ignoreCase = true)
                     ) {
                         offerAddToHome(tabId)
                     }
-                    if (tab?.kind == BrowserTabKind.WEB) {
+                    if (tab != null && (tab.kind == BrowserTabKind.WEB || !tab.isStillOnLocalDocument())) {
                         recordHistory(url, tab.title, tab.iconPath, historyGenerations[tabId] ?: savedPages.historyGeneration())
                     }
                 }

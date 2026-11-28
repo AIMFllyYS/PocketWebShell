@@ -195,30 +195,21 @@ internal class ShellWebViewClient(
         }
 
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: android.net.http.SslError) {
-            if (!isCurrent(view)) {
+            val failedUrl = error.url?.takeIf { it.isNotBlank() } ?: view.url.orEmpty()
+            val hostLabel = host.logHost(failedUrl)
+            if (!isCurrent(view) || host.listener == null) {
+                AppLog.error("web", "SSL 错误（自动拒绝） $hostLabel: ${error.primaryError}")
                 runCatching { handler.cancel() }
                 return
             }
-            AppLog.error("web", "SSL 错误 ${host.logHost(view.url)}: ${error.primaryError}")
-            // Hold the request only for an explicit, one-shot user decision. A timeout
-            // prevents a renderer/network request from waiting forever on a dead dialog.
+            AppLog.error("web", "SSL 错误 $hostLabel: ${error.primaryError}")
+            // Never call SslErrorHandler.proceed(). Cancel immediately and surface
+            // a clear dialog allowing the user only to cancel or retry navigation.
             host.pendingSsl?.let { runCatching { it.cancel() } }
-            host.pendingSsl = handler
-            val url = view.url.orEmpty()
-            val cancel = {
-                if (host.pendingSsl === handler) {
-                    host.pendingSsl = null
-                    runCatching { handler.cancel() }
-                }
-            }
-            val proceed = {
-                if (host.pendingSsl === handler) {
-                    host.pendingSsl = null
-                    runCatching { handler.proceed() }
-                }
-            }
-            host.notifyListeners { onSslError(url, error.primaryError.toString(), proceed, cancel) }
-            host.mainHandler.postDelayed(cancel, ShellWebViewLimits.SSL_DECISION_TIMEOUT_MS)
+            host.pendingSsl = null
+            runCatching { handler.cancel() }
+            val errorLabel = "$hostLabel (${error.primaryError})"
+            host.notifyListeners { onSslError(failedUrl, errorLabel) { } }
         }
 
         override fun shouldInterceptRequest(
@@ -227,6 +218,19 @@ internal class ShellWebViewClient(
         ): WebResourceResponse? {
             if (!isCurrent(view)) return null
             val url = request.url.toString()
+            // Fail-closed backstop for main-frame HTTP navigations that bypass
+            // shouldOverrideUrlLoading (e.g. HTML form POST to http://).
+            if (request.isForMainFrame && CleartextGate.requiresPrompt(host.sessionId, url)) {
+                AppLog.warn("web", "拦截未经确认的主框架明文请求 host=${host.logHost(url)}")
+                return WebResourceResponse(
+                    "text/plain",
+                    "UTF-8",
+                    403,
+                    "Cleartext confirmation required",
+                    emptyMap(),
+                    ByteArrayInputStream(ByteArray(0)),
+                )
+            }
             if (!LocalWebHost.isLocalUrl(url)) return null
             // The AssetLoader host is shared by all sessions. Only the session
             // that owns an imported app may resolve its /local/<appId>/ tree,

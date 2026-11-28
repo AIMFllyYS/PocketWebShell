@@ -50,6 +50,7 @@ internal class ShellBlobTransfer(private val host: ShellWebView) {
     private var blobFile: java.io.File? = null
     private var blobOffset = 0
     private var blobTotal = 0
+    private var blobChunkCount = 0
 
     /** Renderer replacement: abort the in-flight blob, then invalidate its callback token. */
     fun invalidate(reason: String) {
@@ -57,9 +58,16 @@ internal class ShellBlobTransfer(private val host: ShellWebView) {
         blobRequestToken++
     }
 
-    /** Session release: drop protection without treating the transfer as a user-visible failure. */
+    /** Session release: close open file/stream and drop protection without surfacing a UI error. */
     fun detach() {
         blobRequestToken++
+        runCatching { blobOut?.close() }
+        blobOut = null
+        blobFile?.let { runCatching { it.delete() } }
+        blobFile = null
+        blobOffset = 0
+        blobTotal = 0
+        blobChunkCount = 0
         if (activeBlobToken != null) endBlobDownload()
     }
 
@@ -77,8 +85,10 @@ internal class ShellBlobTransfer(private val host: ShellWebView) {
      * bridge is exposed to the origin — each slice comes back through evaluateJavascript.
      */
     fun download(url: String) {
+        cancelActiveBlob("superseded")
         val token = ++blobRequestToken
         val generation = host.callbackGeneration
+        blobChunkCount = 0
         beginBlobDownload(token)
         val quoted = org.json.JSONObject.quote(url)
         val script = """
@@ -149,8 +159,14 @@ internal class ShellBlobTransfer(private val host: ShellWebView) {
                 return@evaluateJavascript
             }
             val bytes = runCatching { Base64.decode(encoded, Base64.DEFAULT) }.getOrNull()
-            if (bytes == null) {
+            if (bytes == null || bytes.isEmpty()) {
                 abortBlob(token, "blob-failed")
+                return@evaluateJavascript
+            }
+            if (blobOffset.toLong() + bytes.size.toLong() > ShellWebViewLimits.MAX_BLOB_BYTES ||
+                ++blobChunkCount > MAX_BLOB_CHUNKS
+            ) {
+                abortBlob(token, "blob-too-large")
                 return@evaluateJavascript
             }
             runCatching { blobOut?.write(bytes) }.onFailure {
@@ -172,13 +188,14 @@ internal class ShellBlobTransfer(private val host: ShellWebView) {
             mime.contains("jpeg") -> ".jpg"
             else -> ".bin"
         }
-        val fileName = "download-${System.currentTimeMillis()}$extension"
+        val fileName = "download-${UUID.randomUUID().toString().take(12)}$extension"
         val out = File(host.context.cacheDir, "downloads/$fileName")
         return runCatching {
             out.parentFile?.mkdirs()
             blobFile = out
             blobOut = FileOutputStream(out)
             blobOffset = 0
+            blobChunkCount = 0
             true
         }.getOrDefault(false)
     }
@@ -190,6 +207,7 @@ internal class ShellBlobTransfer(private val host: ShellWebView) {
         blobFile = null
         blobOffset = 0
         blobTotal = 0
+        blobChunkCount = 0
         cleanupBlobJs(token)
         endBlobDownload()
         if (out == null) {
@@ -206,23 +224,38 @@ internal class ShellBlobTransfer(private val host: ShellWebView) {
             host.notifyListeners { onDownloadFinished(out.name, shareUri) }
         }.onFailure {
             runCatching { out.delete() }
-            host.notifyListeners { onDownloadFailed(it.message ?: "blob-write-failed") }
+            host.notifyListeners { onDownloadFailed("blob-write-failed") }
         }
     }
 
     private fun abortBlob(token: Long, reason: String) {
         if (activeBlobToken != token && activeBlobToken != null) return
-        AppLog.warn("download", "页内下载失败 reason=${reason.take(80)}")
+        val safeReason = sanitizeBlobReason(reason)
+        AppLog.warn("download", "页内下载失败 reason=$safeReason")
         runCatching { blobOut?.close() }
         blobOut = null
         blobFile?.let { runCatching { it.delete() } }
         blobFile = null
         blobOffset = 0
         blobTotal = 0
+        blobChunkCount = 0
         cleanupBlobJs(token)
         if (activeBlobToken == token || activeBlobToken == null) {
             if (activeBlobToken == token) endBlobDownload()
-            host.notifyListeners { onDownloadFailed(reason) }
+            host.notifyListeners { onDownloadFailed(safeReason) }
+        }
+    }
+
+    private companion object {
+        val MAX_BLOB_CHUNKS = (ShellWebViewLimits.MAX_BLOB_BYTES / ShellWebViewLimits.BLOB_CHUNK_BYTES).toInt() + 2
+        val KNOWN_REASONS = setOf(
+            "too-large", "blob-too-large", "gone", "cancelled", "superseded",
+            "blob-write-failed", "blob-failed",
+        )
+
+        fun sanitizeBlobReason(raw: String): String {
+            val normalized = raw.trim().lowercase()
+            return if (normalized in KNOWN_REASONS) normalized else "blob-failed"
         }
     }
 

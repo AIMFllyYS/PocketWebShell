@@ -90,7 +90,7 @@ fun BrowserScreen(
             viewModel.createTabForSession(
                 request.targetSessionId,
                 request.initialUrl ?: "about:blank",
-                activate = true,
+                activate = request.isUserGesture,
                 restoreStartUrlIfBlank = false,
             )
         },

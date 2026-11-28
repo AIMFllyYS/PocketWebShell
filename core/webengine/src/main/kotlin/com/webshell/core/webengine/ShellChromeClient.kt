@@ -77,7 +77,7 @@ internal class ShellChromeClient(
             isUserGesture: Boolean,
             resultMsg: android.os.Message,
         ): Boolean {
-            if (!isCurrent(view)) return false
+            if (!isCurrent(view) || !isUserGesture) return false
             // A target WebView is a real pooled session, not a disposable probe.
             // If no owner is attached there is nobody who can adopt/close it, so
             // reject the request before allocating a renderer.
@@ -189,13 +189,18 @@ internal class ShellChromeClient(
             origin: String,
             callback: android.webkit.GeolocationPermissions.Callback,
         ) {
-            if (generation != host.callbackGeneration) {
+            if (generation != host.callbackGeneration || host.listener == null) {
                 callback.invoke(origin, false, false)
                 return
             }
             host.notifyListeners { onGeolocationPrompt(origin) { allow, retain ->
                 callback.invoke(origin, allow, retain)
             } }
+        }
+
+        override fun onGeolocationPermissionsHidePrompt() {
+            if (generation != host.callbackGeneration) return
+            host.notifyListeners { onGeolocationPromptHidden() }
         }
 
         override fun onShowCustomView(view: View, callback: CustomViewCallback) {

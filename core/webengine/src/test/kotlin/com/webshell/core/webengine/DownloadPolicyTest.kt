@@ -23,6 +23,25 @@ class DownloadPolicyTest {
         assertTrue(headers["User-Agent"] == "ua")
     }
 
+    @Test fun `https to http downgrade drops referer and cookie and github download drops cookie`() {
+        val downgrade = DownloadPolicy.requestHeaders(
+            "http://example.com/file.zip",
+            "ua",
+            "https://example.com/private?token=secret",
+            "sid=secret",
+        )
+        assertFalse(downgrade.containsKey("Referer"))
+        assertFalse(downgrade.containsKey("Cookie"))
+
+        val githubRelease = DownloadPolicy.requestHeaders(
+            "https://github.com/AIMFllyYS/PocketWebShell/releases/download/v0.1.68/PocketWebShell-v0.1.68.apk",
+            "ua",
+            "https://github.com/AIMFllyYS/PocketWebShell/releases/tag/v0.1.68",
+            "user_session=secret",
+        )
+        assertFalse(githubRelease.containsKey("Cookie"))
+    }
+
     @Test fun `public relative path stays under Download PocketWebShell`() {
         assertEquals("Download/PocketWebShell/", DownloadPolicy.PUBLIC_RELATIVE_DIR)
         assertEquals("Download/PocketWebShell/a__b.txt", DownloadPolicy.publicRelativePath("a:/b.txt"))

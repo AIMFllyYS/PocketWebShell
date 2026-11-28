@@ -56,6 +56,7 @@ class WebSessionRequests internal constructor() {
     internal var captureConsent by mutableStateOf<FileCapturePrompt?>(null)
     internal var captureOutputUri: Uri? = null
     internal var allowCapture: () -> Unit = {}
+    internal var onFileChooserCleared: () -> Unit = {}
     internal var geolocation: ((Boolean, Boolean) -> Unit)? = null
     internal var geolocationOrigin by mutableStateOf<String?>(null)
     internal var allowGeolocation: () -> Unit = {}
@@ -96,6 +97,7 @@ class WebSessionRequests internal constructor() {
         allowCapture = {}
         fileCallback?.onReceiveValue(null)
         fileCallback = null
+        onFileChooserCleared()
         sessionId?.let { WebViewPool.unprotect(it, WebViewPool.ProtectionReason.PENDING_FILE) }
     }
 

@@ -37,7 +37,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         logAppLaunch()
         incoming = IncomingIntentParser.from(intent)
-        val launchUrl = intent?.getStringExtra(EXTRA_URL)
+        val isDebuggable = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        val launchUrl = if (isDebuggable) intent?.getStringExtra(EXTRA_URL) else null
         val skipSplash = launchUrl != null ||
             incoming != null ||
             WebViewPool.liveSessions().isNotEmpty() ||

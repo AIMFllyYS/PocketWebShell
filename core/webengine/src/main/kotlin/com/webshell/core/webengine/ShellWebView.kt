@@ -163,7 +163,7 @@ class ShellWebView internal constructor(
             builtInZoomControls = true
             displayZoomControls = false
             setSupportMultipleWindows(true) // target=_blank 走 onCreateWindow
-            javaScriptCanOpenWindowsAutomatically = true
+            javaScriptCanOpenWindowsAutomatically = false
             mediaPlaybackRequiresUserGesture = !config.autoplayMedia
             setAllowFileAccess(false)
             // No JavaScript bridge exposes content:// URIs to the page; file
@@ -409,7 +409,12 @@ class ShellWebView internal constructor(
         val uri = runCatching { url.toUri() }.getOrNull()
         return when (decision.route) {
             UrlRoute.WEB -> {
-                if (isMainFrame && interceptFileDownload(url)) {
+                if (isMainFrame && maybePromptCleartext(url) {
+                        if (!interceptFileDownload(url)) webView.loadUrl(url)
+                    }
+                ) {
+                    true
+                } else if (isMainFrame && interceptFileDownload(url)) {
                     true
                 } else if (config.externalLinkPolicy == ShellConfig.ExternalLinkPolicy.OPEN_IN_BROWSER &&
                     !LocalWebHost.isLocalUrl(url) && isForeignHost(url)
@@ -419,8 +424,6 @@ class ShellWebView internal constructor(
                     } else {
                         notifyListeners { onExternalLaunchFailed(url) }
                     }
-                    true
-                } else if (isMainFrame && maybePromptCleartext(url) { webView.loadUrl(url) }) {
                     true
                 } else false
             }
@@ -555,7 +558,7 @@ class ShellWebView internal constructor(
         // direct URL when Chromium could not serialize the old state.
         if (!restored && (webView.url.isNullOrBlank() || webView.url == "about:blank")) {
             val loaded = restoreUrl.takeIf { it.isNotBlank() }
-                ?.let { runCatching { webView.loadUrl(it) }.isSuccess } ?: true
+                ?.let { runCatching { loadUrlOrPrompt(it) }.isSuccess } ?: true
             if (!loaded) {
                 failRendererRecovery(restoreUrl)
                 return
@@ -590,7 +593,7 @@ class ShellWebView internal constructor(
         contentDisposition: String?,
         mimeType: String?,
     ) {
-        if (url.startsWith("blob:")) {
+        if (url.startsWith("blob:", ignoreCase = true)) {
             notifyListeners { onDownloadStarted("(blob)") }
             blobs.download(url)
             return
@@ -773,10 +776,13 @@ class ShellWebView internal constructor(
     }
 
     private fun loadUrlOrPrompt(url: String) {
+        if (maybePromptCleartext(url) {
+                if (!interceptFileDownload(url)) webView.loadUrl(url)
+            }
+        ) return
         // loadUrl() does not call shouldOverrideUrlLoading. File URLs (GitHub
         // APK, etc.) must enqueue here or Chromium may try to render the bytes.
         if (interceptFileDownload(url)) return
-        if (maybePromptCleartext(url) { webView.loadUrl(url) }) return
         webView.loadUrl(url)
     }
 
@@ -801,7 +807,7 @@ class ShellWebView internal constructor(
     private fun requestCleartextConsent(url: String, onAllowed: () -> Unit) {
         val host = CleartextGate.hostOf(url)
         if (host == null) {
-            onAllowed()
+            AppLog.warn("web", "明文导航目标主机无法解析，已拒绝")
             return
         }
         finishPendingCleartext()
@@ -880,7 +886,7 @@ class ShellWebView internal constructor(
             rendererReplacedSinceCrash = false
             pendingRecoveryUrl = null
             val loaded = retryUrl.takeIf { it.isNotBlank() }
-                ?.let { runCatching { webView.loadUrl(it) }.isSuccess } ?: true
+                ?.let { runCatching { loadUrlOrPrompt(it) }.isSuccess } ?: true
             if (!loaded) failRendererRecovery(retryUrl)
             return true
         }

@@ -57,6 +57,7 @@ interface ShellListener {
 
     /** 网页请求地理定位 */
     fun onGeolocationPrompt(origin: String, callback: (allow: Boolean, retain: Boolean) -> Unit) {}
+    fun onGeolocationPromptHidden() {}
 
     /** Browser authentication is never auto-approved. */
     fun onHttpAuthRequested(host: String, realm: String?, respond: (String?, String?) -> Unit) {}
@@ -75,10 +76,8 @@ interface ShellListener {
      */
     fun onCleartextPrompt(url: String, proceed: () -> Unit, cancel: () -> Unit) { cancel() }
 
-    /** 证书错误：引擎已拒绝；宿主可展示拦截页并自行决定是否放行 */
-    fun onSslError(url: String, error: String, proceed: () -> Unit) {}
-    fun onSslError(url: String, error: String, proceed: () -> Unit, cancel: () -> Unit) =
-        onSslError(url, error, proceed)
+    /** 证书错误：引擎不提供跳过证书放行；宿主仅展示告警并支持取消或重试。 */
+    fun onSslError(url: String, error: String, cancel: () -> Unit) { cancel() }
 
     /**
      * JavaScript dialogs. Default implementations complete immediately so a
