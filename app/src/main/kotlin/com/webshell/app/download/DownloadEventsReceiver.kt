@@ -25,6 +25,7 @@ class DownloadEventsReceiver : BroadcastReceiver() {
                 val item = repository.item(id)
                 val documentUri = item?.documentUri?.let { runCatching { android.net.Uri.parse(it) }.getOrNull() }
                 val fileUri = repository.downloadedFileUri(id) ?: documentUri
+                if (item == null && fileUri == null) return
                 val title = context.getString(com.webshell.app.R.string.download_share_title)
                 DownloadIntents.launch(context.applicationContext, documentUri, fileUri, title)
             }

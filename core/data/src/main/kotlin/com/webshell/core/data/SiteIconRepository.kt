@@ -107,6 +107,9 @@ class SiteIconRepository @Inject constructor(
                     }
                     body?.takeIf { it.isNotEmpty() && it.size <= IconDataUri.MAX_BYTES } ?: continue
                 }
+                // Pre-screen SVG payloads before handing them to AndroidSVG to block
+                // DTD/entity expansion, embedded scripts, foreignObject, and <use> amplification.
+                if (looksUnsafeSvg(bytes)) continue
                 // Decode the bytes, not the server's possibly misleading MIME/rel type.
                 val temporary = File.createTempFile("icon-", ".image", context.cacheDir)
                 pending = temporary
@@ -137,13 +140,40 @@ private fun sameOrigin(a: String, b: String): Boolean = runCatching {
     key(a) == key(b)
 }.getOrDefault(false)
 
+private fun looksUnsafeSvg(bytes: ByteArray): Boolean {
+    if (bytes.isEmpty()) return true
+    val head = bytes.decodeToString(endIndex = minOf(bytes.size, 512)).lowercase()
+    if (!head.contains("<svg") && !head.contains("<?xml")) return false
+    if (bytes.size > 256 * 1024) return true
+    val text = bytes.decodeToString().lowercase()
+    if (text.contains("<!doctype") ||
+        text.contains("<!entity") ||
+        text.contains("<script") ||
+        text.contains("<foreignobject")
+    ) {
+        return true
+    }
+    var useCount = 0
+    var idx = 0
+    while (true) {
+        idx = text.indexOf("<use", idx)
+        if (idx < 0) break
+        if (++useCount > 64) return true
+        idx += 4
+    }
+    return false
+}
+
 private fun iconBelongsToApp(app: WebAppEntity, pageUrl: String): Boolean {
     if (!app.isLocal) return sameOrigin(app.url, pageUrl)
     return runCatching {
         val persisted = java.net.URI(app.url)
         val rendered = java.net.URI(pageUrl)
+        val host = rendered.host?.lowercase() ?: return@runCatching false
+        val localHostOk = host == "appassets.androidplatform.net" ||
+            host.endsWith(".local.appassets.androidplatform.net")
         persisted.scheme == "local" && rendered.scheme == "https" &&
-            rendered.host == "appassets.androidplatform.net" && rendered.port in setOf(-1, 443) &&
+            localHostOk && rendered.port in setOf(-1, 443) &&
             rendered.path.startsWith("/local/${persisted.host}/")
     }.getOrDefault(false)
 }

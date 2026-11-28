@@ -28,6 +28,13 @@ class AppUpdateChecker @Inject constructor(
         }
     }
 
+    private val updateClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
+
     private fun fetchLatest(): GitHubRelease {
         val request = Request.Builder()
             .url(LATEST_RELEASE_URL)
@@ -35,8 +42,12 @@ class AppUpdateChecker @Inject constructor(
             .header("X-GitHub-Api-Version", "2022-11-28")
             .get()
             .build()
-        client.newCall(request).execute().use { response ->
+        updateClient.newCall(request).execute().use { response ->
+            check(!response.isRedirect) { "Unexpected redirect" }
             check(response.isSuccessful) { "HTTP ${response.code}" }
+            check(response.request.url.scheme == "https" && response.request.url.host.equals("api.github.com", ignoreCase = true)) {
+                "Unexpected update endpoint"
+            }
             val body = checkNotNull(response.body) { "Empty response body" }
             val bytes = readBounded(body.byteStream(), MAX_JSON_BYTES)
             return GitHubReleaseParser.parse(bytes.decodeToString())

@@ -22,13 +22,17 @@ fun SafeMarkdown(content: String, modifier: Modifier = Modifier) {
     val handler = remember(context) {
         object : UriHandler {
             override fun openUri(uri: String) {
-                val parsed = runCatching { uri.toUri() }.getOrNull() ?: return
+                val trimmed = uri.trim()
+                if (trimmed.isEmpty() || trimmed.any { it.isISOControl() || it.isWhitespace() }) return
+                val parsed = runCatching { trimmed.toUri() }.getOrNull() ?: return
                 val scheme = parsed.scheme?.lowercase() ?: return
                 if (scheme != "http" && scheme != "https") return
                 if (parsed.host.isNullOrBlank() || parsed.userInfo != null) return
                 runCatching {
                     context.startActivity(
-                        Intent(Intent.ACTION_VIEW, parsed).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        Intent(Intent.ACTION_VIEW, parsed)
+                            .addCategory(Intent.CATEGORY_BROWSABLE)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                     )
                 }
             }

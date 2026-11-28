@@ -96,14 +96,19 @@ internal fun pickApkUrl(versionName: String, assets: List<GitHubAssetJson>): Str
 }
 
 internal fun httpsGitHubUrl(raw: String): String? {
-    val uri = runCatching { URI(raw.trim()) }.getOrNull() ?: return null
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty() || trimmed.any { it.isISOControl() || it.isWhitespace() }) return null
+    val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
     if (uri.scheme?.lowercase() != "https") return null
-    if (uri.userInfo != null) return null
+    if (uri.userInfo != null || uri.port != -1) return null
     val host = uri.host?.lowercase() ?: return null
-    val allowed = host == "github.com" ||
-        host.endsWith(".github.com") ||
-        host == "githubusercontent.com" ||
-        host.endsWith(".githubusercontent.com")
+    val path = uri.rawPath.orEmpty()
+    if (path.contains("..")) return null
+    val allowed = when {
+        host == "github.com" -> path.startsWith("/AIMFllyYS/PocketWebShell/releases/")
+        host == "objects.githubusercontent.com" || host == "release-assets.githubusercontent.com" -> true
+        else -> false
+    }
     if (!allowed) return null
     return uri.toASCIIString()
 }

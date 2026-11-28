@@ -1,8 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- API 29–30. Exclude rules only: DataStore, Room, and settings stay in the default set. -->
+<!-- API 29–30. Exclude WebView cookies/storage, legacy SQLite sidecars, temporary local docs, and download history. -->
 <full-backup-content>
-    <exclude domain="root" path="app_webview" />
-    <exclude domain="device_root" path="app_webview" />
+    <exclude domain="root" path="app_webview/" />
+    <exclude domain="device_root" path="app_webview/" />
     <exclude domain="database" path="webview.db" />
+    <exclude domain="database" path="webview.db-journal" />
+    <exclude domain="database" path="webview.db-wal" />
+    <exclude domain="database" path="webview.db-shm" />
     <exclude domain="database" path="webviewCookiesChromium.db" />
+    <exclude domain="database" path="webviewCookiesChromium.db-journal" />
+    <exclude domain="database" path="webviewCookiesChromium.db-wal" />
+    <exclude domain="database" path="webviewCookiesChromium.db-shm" />
+    <exclude domain="file" path="localapps/" />
+    <exclude domain="file" path="datastore/webshell_downloads.preferences_pb" />
 </full-backup-content>
