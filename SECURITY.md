@@ -26,12 +26,12 @@ PocketWebShell 是构建于 Android System WebView（Chromium）之上的宿主�
 
 | 威胁面 | 实施控制 | 核心源码与回归测试 |
 | :--- | :--- | :--- |
-| **JS 桥接逃逸** | 全仓零 `addJavascriptInterface`；Blob 下载仅经受限单向通道 + 32 MiB/分片上限传输 | `core/webengine/.../ShellBlobTransfer.kt`、`BlobDownloadPayloadTest.kt` |
-| **TLS 劫持与明文降级** | 仅信任系统 CA、`MIXED_CONTENT_NEVER_ALLOW`；发行界面不调用 `SslErrorHandler.proceed()`（仅取消/重试，15 秒无决定自动取消）；主框架 `http://` 必须经 `CleartextGate` 显式确认 | `ShellWebViewClient.kt`、`CleartextGate.kt`、`CleartextGateTest.kt` |
-| **导航与 Intent 劫持** | `UrlRouter` 与 `ShellNavigation` 强制 Scheme 白名单，禁用 `file:`/`content:`/`javascript:` 及主框架 `data:`/`blob:`；`intent://` 拒绝显式 `component`/`package`/`selector`、剥离 URI 授权 flag 与 `clipData`、拒绝嵌套 Intent | `UrlRouter.kt`、`ShellNavigation.kt`、`UrlRouterTest.kt`、`ShellNavigationTest.kt` |
-| **本地文件跨源与目录穿越** | `LocalWebHost` 按 `localAppId` 绑定主文档 Origin（离开本地源即对子资源返回本地 403），拒绝 `..` 及编码穿越并执行 canonical 路径校验；元数据抓取阻断私网地址 | `LocalWebHost.kt`、`LocalWebHostBoundaryTest.kt` |
-| **备份 Zip-Slip 与数据泄漏** | `.pws` 导入执行 512 MiB 上限与 `BackupImportGuard` 严格路径/canonical 校验；Android 云备份与换机规则排除 `app_webview` 与旧 Cookie 库 | `BackupImportGuard.kt`、`BackupImportGuardTest.kt`、`backup_rules.xml`、`data_extraction_rules.xml` |
-| **日志脱敏与供应链完整性** | 日志仅记 host/数值，不写入完整查询串、Cookie、页面 viewport 原文或无 host URL 正文；不自建更新服务器，GitHub Release APK 附带 SHA-256、公钥 `.pem` 与 CycloneDX SBOM；发布私钥、JKS 和凭据永不进入仓库或 Release 资产 | `docs/RELEASE.md`、`docs/LICENSE-AUDIT.md`、`docs/security/05-findings-register.md` |
+| **JS 桥接逃逸** | 全仓零 `addJavascriptInterface`；Blob 下载仅经受限单向通道 + 32 MiB/分片数与非空块上限传输，失败仅记固定错误枚举 | `core/webengine/.../ShellBlobTransfer.kt`、`BlobDownloadPayloadTest.kt` |
+| **TLS 劫持与明文降级** | 仅信任系统 CA、`MIXED_CONTENT_NEVER_ALLOW`；全仓零 `SslErrorHandler.proceed()` 字节码（证书错误一律取消并仅提供重试）；主框架 `http://`（含文件下载与 `POST` 兜底）经 Fail-Closed `CleartextGate` 确认，下载禁止 HTTPS→HTTP 降级携带 `Referer`/`Cookie` | `ShellWebViewClient.kt`、`CleartextGate.kt`、`DownloadPolicy.kt`、`CleartextGateTest.kt` |
+| **导航、Intent 与外部文件防自读** | `UrlRouter` 与 `ShellNavigation` 强制 Scheme 白名单；统一 `SafeIntentUriParser` 强制 `CATEGORY_BROWSABLE`、仅允许 `ACTION_VIEW`、禁显式目标与内部 `file`/`content`、禁自包名回环、剥离 URI 授权与 `clipData`、拒绝嵌套 Intent 且外跳需主框架用户手势；`IncomingUriGuard` 阻断外部 `VIEW/SEND` 读取自有 `FileProvider` 与应用私有沙盒及 SQLite/NUL 二进制 | `SafeIntentUriParser.kt`、`IncomingUriGuard.kt`、`SafeIntentUriPolicyTest.kt`、`IncomingUriGuardTest.kt` |
+| **本地应用 Origin 隔离与 SSRF 防护** | `LocalWebHost` 为每个 `localAppId` 分配独立子域 Origin（`<label>.local.appassets.androidplatform.net`）并加 `CORP`/`XFO`/`nosniff` 与跨站子资源阻断；`PublicOnlyDns` 在连接解析层统一拦截私网/回环/CGNAT/IPv6 ULA/NAT64/映射地址（消除 DNS Rebinding），覆盖元数据抓取、Coil 图片加载与 `WebPageProbe` | `LocalWebHost.kt`、`PublicOnlyDns.kt`、`LocalWebHostBoundaryTest.kt`、`PublicOnlyDnsTest.kt` |
+| **备份 Zip-Slip / Zip Bomb 与系统备份** | `.pws` 导入执行 512 MiB 拷贝上限、4 MiB `backup.json` 内存上限、累计解压 512 MiB / 10,000 条目预算、禁止同键二次放大，导入清除 `importSourceKey` 并围栏图标打包目录；Android 云备份强制 `disableIfNoEncryptionCapabilities="true"` 并排除 `app_webview/`、SQLite WAL/Journal、`localapps/` 与下载记录 | `BackupImportGuard.kt`、`BackupImportGuardTest.kt`、`backup_rules.xml`、`data_extraction_rules.xml` |
+| **日志脱敏、更新链与供应链完整性** | 日志仅记 host/数值并限制 Room 留存 2,000 条、崩溃记录剥离原始异常消息、剪贴板加敏感标记；更新接口禁重定向且锚定官方仓库路径；GitHub Release 附带 SHA-256 与公钥 `.pem`，仓库随版本归档 CycloneDX 1.6 SBOM（`0.1.69` 起零 `pinyin4j`/无 `BSD-4-Clause` 告警）；发布私钥与凭据永不入仓 | `AppUpdateChecker.kt`、`docs/RELEASE.md`、`docs/LICENSE-AUDIT.md`、`docs/security/05-findings-register.md` |
 
 ### 2. 固有边界与非防护目标（Out-of-Scope）
 

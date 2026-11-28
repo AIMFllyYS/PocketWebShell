@@ -63,3 +63,18 @@
 3. 拒绝主框架 `data:`。已由 W1 完成，主框架 `blob:` 一并拒绝。
 4. 给桌面探针日志改成固定字段（宽度、断点），不要写入页面提供的 meta 原文。已由 F7 完成。
 5. 给备份导入加上字节上限。已由 F6 完成。压缩包展开后的体积仍没有单独上限。
+
+## 第二轮深度安全审计加固记录（0.1.69）
+
+2026-11-28 在 `0.1.68` 基线上围绕 Web 引擎与浏览器控制面、本地存储/备份/文件接收解析、Android IPC/网络/更新链、以及依赖供应链开展了四方向复审，并在 `fix/security-hardening-v2` 分支落地以下加固：
+
+| ID | 领域 | 结论与落地修复 |
+|---|---|---|
+| V1 | 外部文件接收自读隔离 | 已修。新增 `IncomingUriGuard`，拒绝自身 `FileProvider` authority / 自家 ContentProvider URI、应用私有沙箱及 `/data/data`、`/data/user`、`/data/user_de`、`/proc`、`/sys`、`/dev` 路径；收紧 Action 仅允许 `VIEW`/`SEND`/`SEND_MULTIPLE`，并拒绝 SQLite 头与非 UTF-16 二进制 NUL 内容。 |
+| V2 | `intent://` 统一策略与外部唤起手势门控 | 已修。抽离共享 `SafeIntentUriParser` 供 `ShellWebView` 与 `BrowserScreen` 共用，强制 `CATEGORY_BROWSABLE`、仅 `ACTION_VIEW`、禁止显式 `component`/`selector`/`package` 与自指向本应用包名、剥离四项 `FLAG_GRANT_*` 与 `clipData`、递归检测嵌套 `Intent` 并拒绝危险 data scheme；非主框架或无用户手势时拦截自动外跳与跨站读取本地资源。 |
+| V3 | `LocalWebHost` 按应用独立 Origin 隔离 | 已修。离线应用（`app-*`）与临时导入页（`tmp-*`）拆分为独立子域 Origin（`<originLabel>.local.appassets.androidplatform.net`），并附带 `Cross-Origin-Resource-Policy: same-origin`、`X-Frame-Options: SAMEORIGIN`、`X-Content-Type-Options: nosniff`，消除离线应用间共享 `localStorage`/`IndexedDB`/DOM 同源面。 |
+| V4 | 明文闸门、零 `SslErrorHandler.proceed()` 与控制面收紧 | 已修。`CleartextGate` 对异常 `http:` URL 改为 fail-closed，先过明文确认再触发下载拦截，并拦住未授权 HTTP `POST` 降级与崩溃重载绕过；彻底删除 `SslErrorHandler.proceed()` 死代码与回调闭包；收紧后台弹窗/定位/文件选择器死锁、HTTPS→HTTP 下载降级泄露 `Cookie`/`Referer`、Blob 分块上限与日志注入、`INCOMING_HTML` 地址栏漂移，并将外部 `EXTRA_URL` 限制为仅调试构建可用。 |
+| V5 | 备份解压体积/条目预算与路径围栏 | 已修（补齐首轮 F6 遗留）。`BackupImportGuard` 增加 `backup.json` 4 MiB 上限、单次导入累计解压 512 MiB / 10,000 条目预算与 5 MiB 图标上限，并对导出/导入加互斥锁、拒绝重复 `localAppSourceKey`/`runtimeProfileKey` 放大解压、导入时清空 `importSourceKey` 并将本地图标读取限制在应用受控目录内。 |
+| V6 | SSRF / DNS Rebinding 与更新链加固 | 已修。新增 `PublicOnlyDns` 在 DNS 解析层按原始 IPv4/IPv6 字节屏蔽回环、私网、CGNAT、链路本地、ULA、NAT64 及 IPv4-mapped IPv6，并关闭跨协议降级重定向，覆盖 `SiteMetadataFetcher`、Coil 图像加载与 `WebPageProbe`；`AppUpdateChecker` 关闭重定向并校验官方 GitHub Release/资产域名。 |
+| V7 | 下载/日志/壁纸/Markdown 防护细节 | 已修。`DownloadEventsReceiver` 忽略未知 `downloadId`；`DownloadIntents` 移除 `FLAG_GRANT_PREFIX_URI_PERMISSION`；Room 日志表限制保留最新 2,000 条且不记录原始异常消息，剪贴板导出限 256 KB 并标记敏感（API 33+）；自定义壁纸校验 20 MiB 与 100 MP 像素上限；`SafeMarkdown` 外链追加 `CATEGORY_BROWSABLE`；系统云备份排除补充加密要求、SQLite `-wal`/`-shm`/`-journal`、`localapps/` 与下载记录 DataStore。 |
+| V8 | 供应链清理与 CI/构建加固 | 已修。用 Android API 29+ 内置 `android.icu.text.Transliterator` 替换 `pinyin4j:2.5.1`（彻底消除 `BSD-4-Clause` POM 元数据告警），升级 OkHttp 至 `5.5.1`，关闭 APK v1 签名（`minSdk = 29`），固定 `gradle-wrapper.properties` 发行包 SHA-256，并在 CI 中设置 `persist-credentials: false` 与 PR 只读缓存。 |

@@ -1,16 +1,40 @@
 package com.webshell.feature.home
 
+import android.icu.text.Transliterator
 import com.webshell.core.data.WebAppEntity
-import net.sourceforge.pinyin4j.PinyinHelper
+import java.text.Normalizer
+import java.util.Locale
 
 /**
  * 全部应用抽屉的首字母索引：分组、排序与扁平化（纯逻辑，不碰 Android UI，可单测）。
- * 分组规则：ASCII 字母取大写；汉字用 pinyin4j 取拼音首字母大写；其余归入 "#"。
+ * 分组规则：ASCII 字母取大写；汉字经 Android API 29+ 内置 ICU `Transliterator`（`Han-Latin`）
+ * 取拼音首字母大写（零第三方拼音库依赖）；其余归入 "#"。
  */
 object AllAppsIndex {
 
+    fun interface PinyinResolver {
+        fun reading(c: Char): String?
+    }
+
     /** 非字母分区键：数字、符号、emoji 等归入 "#"，排序时殿后。 */
     const val OTHER_SECTION = "#"
+
+    private val icuTransliterator = object : ThreadLocal<Transliterator>() {
+        override fun initialValue(): Transliterator =
+            Transliterator.getInstance("Han-Latin; NFD; [:Nonspacing Mark:] Remove; NFC")
+    }
+
+    internal val defaultPinyinResolver: PinyinResolver = PinyinResolver { c ->
+        if (!isHanCharacter(c)) return@PinyinResolver null
+        runCatching {
+            val raw = icuTransliterator.get()?.transliterate(c.toString())
+            normalizeTransliterated(raw)
+        }.getOrNull()
+    }
+
+    /** Test seam so pure JVM unit tests do not hit android.jar Transliterator stubs. */
+    @Volatile
+    internal var pinyinResolver: PinyinResolver = defaultPinyinResolver
 
     /** 抽屉分区：letter（A-Z 或 #）+ 区内排好序的应用。 */
     data class Section(val letter: String, val apps: List<WebAppEntity>)
@@ -41,7 +65,7 @@ object AllAppsIndex {
     }
 
     /**
-     * 区内排序键：汉字逐个转拼音（去音调数字）、字母统一小写，其余字符原样 ——
+     * 区内排序键：汉字逐个转拼音（去音调）、字母统一小写，其余字符原样 ——
      * 让中文标题按拼音序而非 Unicode 码位序排列。
      */
     internal fun sortKey(title: String): String = buildString(title.length) {
@@ -110,7 +134,21 @@ object AllAppsIndex {
         return FlatList(items = apps.map { Item.Entry(it) }, sectionFirstIndex = emptyMap())
     }
 
-    /** pinyin4j 首个读音（如 "zhong1"）；非汉字或转换失败返回 null。 */
+    internal fun isHanCharacter(c: Char): Boolean =
+        Character.UnicodeScript.of(c.code) == Character.UnicodeScript.HAN
+
+    internal fun normalizeTransliterated(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val decomposed = Normalizer.normalize(raw, Normalizer.Form.NFD)
+        val cleaned = buildString(decomposed.length) {
+            for (ch in decomposed.lowercase(Locale.ROOT)) {
+                if (ch in 'a'..'z') append(ch)
+            }
+        }
+        return cleaned.takeIf { it.isNotEmpty() }
+    }
+
+    /** 汉字读音（小写纯 ASCII，如 "zhong"）；非汉字或转换失败返回 null。 */
     private fun firstPinyinReading(c: Char): String? =
-        runCatching { PinyinHelper.toHanyuPinyinStringArray(c) }.getOrNull()?.firstOrNull()
+        runCatching { pinyinResolver.reading(c) }.getOrNull()
 }

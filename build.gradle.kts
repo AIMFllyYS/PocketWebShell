@@ -10,5 +10,5 @@ plugins {
 
 allprojects {
     group = "com.webshell"
-    version = "0.1.68"
+    version = "0.1.69"
 }

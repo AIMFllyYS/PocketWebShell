@@ -12,6 +12,15 @@ internal const val UPDATE_PAGE_SIZE = 20
 
 internal val updateEntries = listOf(
     UpdateEntry(
+        version = "0.1.69",
+        date = "2026-11-28",
+        highlights = listOf(
+            "安全加固：阻断外部文件自读应用私有目录/FileProvider，按应用隔离本地 HTML 独立子域 Origin，统一安全 intent:// 校验与手势门控",
+            "安全加固：彻底移除 SslErrorHandler.proceed() 死代码，新增 PublicOnlyDns 阻断 SSRF/DNS Rebinding，补齐备份 Zip Bomb 解压预算与控制面防钓鱼修复",
+            "供应链升级：改用 Android 内置 ICU 替换停更的 pinyin4j（清零 SBOM 许可证告警），升级 OkHttp 5.5.1 并完善云备份与日志留存边界",
+        ),
+    ),
+    UpdateEntry(
         version = "0.1.68",
         date = "2026-11-28",
         highlights = listOf(
