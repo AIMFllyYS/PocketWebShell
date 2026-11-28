@@ -30,7 +30,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Testing
 
-- `testDebugUnitTest :app:assembleDebug`（83 个测试套、单元测试合计 428 项，0 失败；Windows 非管理员环境下按 `Assume` 跳过 1 项需 POSIX symlink 特权的用例，并新增全平台 sibling-prefix 越界边界单测；待真机试装 `0.1.68-debug` 与 `:app:connectedDebugAndroidTest` 回归）
+- `testDebugUnitTest :app:assembleDebug`（83 个测试套、单元测试合计 428 项，0 失败；Windows 非管理员环境下按 `Assume` 跳过 1 项需 POSIX symlink 特权的用例、Linux CI 全量执行，并新增全平台 sibling-prefix 越界边界单测）
 - `:app:cyclonedxDirectBom`（生成 CycloneDX 1.6 运行期 SBOM：`docs/security/sbom-v0.1.68.cdx.json`，共 241 个组件）
 
 ## [0.1.67] - 2026-10-22
