@@ -247,7 +247,7 @@ internal class ShellBlobTransfer(private val host: ShellWebView) {
     }
 
     private companion object {
-        val MAX_BLOB_CHUNKS = (ShellWebViewLimits.MAX_BLOB_BYTES / ShellWebViewLimits.BLOB_CHUNK_BYTES).toInt() + 2
+        val MAX_BLOB_CHUNKS = (ShellWebViewLimits.MAX_BLOB_BYTES / ShellWebViewLimits.BLOB_CHUNK_BYTES) + 2
         val KNOWN_REASONS = setOf(
             "too-large", "blob-too-large", "gone", "cancelled", "superseded",
             "blob-write-failed", "blob-failed",

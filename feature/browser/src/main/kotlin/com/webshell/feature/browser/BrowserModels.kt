@@ -37,8 +37,10 @@ data class BrowserTab(
         BrowserTabKind.WEB -> false
         BrowserTabKind.INCOMING_MARKDOWN -> true
         BrowserTabKind.INCOMING_HTML ->
-            localAppId != null &&
-                com.webshell.core.webengine.LocalWebHost.localAppIdFromHttpsUrl(url) == localAppId
+            localAppId != null && (
+                com.webshell.core.webengine.LocalWebHost.localAppIdFromHttpsUrl(url) == localAppId ||
+                    url.startsWith("${com.webshell.core.webengine.LocalWebHost.LOCAL_SCHEME}://$localAppId/", ignoreCase = true)
+                )
     }
 
     fun addressChrome(): String = if (kind == BrowserTabKind.WEB || !isStillOnLocalDocument()) {
@@ -57,7 +59,8 @@ data class BrowserTab(
         (kind == BrowserTabKind.WEB || !isStillOnLocalDocument()) &&
             url.isNotBlank() &&
             url != "about:blank" &&
-            !isIncomingAssetUrl(url)
+            !isIncomingAssetUrl(url) &&
+            !com.webshell.core.webengine.LocalWebHost.isLocalUrl(url)
 
     fun canMakeApp(): Boolean = when {
         kind == BrowserTabKind.WEB || !isStillOnLocalDocument() -> canBookmark() && runCatching {

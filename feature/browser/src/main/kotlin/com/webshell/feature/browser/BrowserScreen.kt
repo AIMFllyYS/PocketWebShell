@@ -189,7 +189,7 @@ fun BrowserScreen(
                 )
             } else {
                 val removing = currentUrl in bookmarkedUrls
-                viewModel.toggleBookmark(currentUrl, activeTab?.title.orEmpty())
+                viewModel.toggleBookmark(currentUrl, activeTab.title.orEmpty())
                 if (removing) {
                     BrowserNotice(
                         context.getString(R.string.browser_bookmark_removed),

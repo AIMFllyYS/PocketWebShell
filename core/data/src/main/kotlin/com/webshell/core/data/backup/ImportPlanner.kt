@@ -2,6 +2,7 @@ package com.webshell.core.data.backup
 
 import com.webshell.core.data.HomeSlotAllocator
 import com.webshell.core.data.WebAppEntity
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.UUID
 
 /** 导入被拒绝的原因（在触碰任何数据之前返回）。 */
@@ -121,29 +122,31 @@ object ImportPlanner {
     private fun isSupportedUrl(url: String): Boolean {
         val trimmed = url.trim()
         if (trimmed.isEmpty() || trimmed.any { it.isISOControl() || it.isWhitespace() }) return false
-        val uri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return false
-        val scheme = uri.scheme?.lowercase() ?: return false
-        val host = uri.host?.lowercase() ?: return false
-        if (host.isBlank() || uri.userInfo != null) return false
-        return when (scheme) {
-            "http", "https" -> {
-                val blockedLocal = (host == "appassets.androidplatform.net" && uri.path.orEmpty().startsWith("/local/")) ||
-                    host.endsWith(".local.appassets.androidplatform.net")
-                !blockedLocal && (uri.port == -1 || uri.port in 1..65535)
-            }
-            "local" -> uri.port == -1 && BackupImportGuard.isSafeZipEntryName(host)
-            else -> false
+        if (trimmed.startsWith("local://", ignoreCase = true)) {
+            val uri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return false
+            val host = uri.host?.lowercase() ?: return false
+            return uri.scheme.equals("local", ignoreCase = true) &&
+                uri.userInfo == null &&
+                uri.port == -1 &&
+                BackupImportGuard.isSafeZipEntryName(host)
         }
+        val parsed = trimmed.toHttpUrlOrNull() ?: return false
+        if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return false
+        val host = parsed.host.lowercase()
+        val blockedLocal = (host == "appassets.androidplatform.net" && parsed.encodedPath.startsWith("/local/")) ||
+            host.endsWith(".local.appassets.androidplatform.net")
+        return host.isNotBlank() && !blockedLocal
     }
 
     private fun isSafeRemoteIconUrl(url: String): Boolean {
         val trimmed = url.trim()
         if (trimmed.isEmpty() || trimmed.any { it.isISOControl() || it.isWhitespace() }) return false
-        val uri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return false
-        val scheme = uri.scheme?.lowercase() ?: return false
-        if (scheme != "http" && scheme != "https") return false
-        val host = uri.host?.lowercase() ?: return false
-        return host.isNotBlank() && uri.userInfo == null && (uri.port == -1 || uri.port in 1..65535)
+        val parsed = trimmed.toHttpUrlOrNull() ?: return false
+        if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return false
+        val host = parsed.host.lowercase()
+        val blockedLocal = host == "appassets.androidplatform.net" ||
+            host.endsWith(".local.appassets.androidplatform.net")
+        return host.isNotBlank() && !blockedLocal
     }
 
     private fun displayTitle(app: BackupApp): String =

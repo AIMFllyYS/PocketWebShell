@@ -70,7 +70,7 @@ fun rememberWebSessionRequests(
             captureUri != null -> if (result.resultCode == Activity.RESULT_OK) arrayOf(captureUri) else null
             else -> WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
         }
-        if (captureUri != null && (result.resultCode != Activity.RESULT_OK || owner == null || !owner.available)) {
+        if (captureUri != null && (result.resultCode != Activity.RESULT_OK || !owner.available)) {
             runCatching { context.contentResolver.delete(captureUri, null, null) }
         }
         owner?.fileCallback?.onReceiveValue(uris)
@@ -118,7 +118,7 @@ fun rememberWebSessionRequests(
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        callback?.invoke(if (owner?.available == true) allowed else false, false)
+        callback?.invoke(if (owner.available) allowed else false, false)
         owner?.geolocationOrigin = null
         owner?.sessionId?.let { WebViewPool.unprotect(it, WebViewPool.ProtectionReason.PENDING_PERMISSION) }
     }
