@@ -17,9 +17,15 @@ data class IncomingOpenCandidate(
 object IncomingIntentParser {
     const val EXTRA_CONSUMED: String = "com.webshell.feature.viewer.consumed"
 
+    private val ALLOWED_ACTIONS = setOf(
+        Intent.ACTION_VIEW,
+        Intent.ACTION_SEND,
+        Intent.ACTION_SEND_MULTIPLE,
+    )
+
     fun from(intent: Intent?, token: Long = System.nanoTime()): IncomingOpenCandidate? {
         if (intent == null || intent.getBooleanExtra(EXTRA_CONSUMED, false)) return null
-        if (intent.action == Intent.ACTION_MAIN) return null
+        if (intent.action !in ALLOWED_ACTIONS) return null
         return parse(
             action = intent.action,
             data = intent.data?.toString(),
@@ -44,7 +50,7 @@ object IncomingIntentParser {
         clipData: String? = null,
         token: Long = 0L,
     ): IncomingOpenCandidate? {
-        if (action == Intent.ACTION_MAIN) return null
+        if (action !in ALLOWED_ACTIONS) return null
         val uri = firstSupportedUri(data, extraStream, extraStreams, clipData) ?: return null
         return IncomingOpenCandidate(uriString = uri, mimeType = IncomingFilePolicy.mimeOf(type), token = token)
     }

@@ -15,26 +15,32 @@ class LocalWebHostBoundaryTest {
         assertFalse(LocalWebHost.isSafeLocalPath("app/a", "index.html"))
     }
 
-    @Test fun `https local resource requires the owning session app id`() {
-        val own = "https://${LocalWebHost.HOST}/local/app-a/index.html"
-        val foreign = "https://${LocalWebHost.HOST}/local/app-b/index.html"
+    @Test fun `https local resource requires the owning session app id and isolated subdomain`() {
+        val own = "https://${LocalWebHost.localOriginHost("app-a")}/local/app-a/index.html"
+        val foreign = "https://${LocalWebHost.localOriginHost("app-b")}/local/app-b/index.html"
+        val apexShared = "https://${LocalWebHost.HOST}/local/app-a/index.html"
+        val mismatchedHost = "https://${LocalWebHost.localOriginHost("app-b")}/local/app-a/index.html"
         assertTrue(LocalWebHost.isAllowedLocalUrl(own, "app-a"))
         assertFalse(LocalWebHost.isAllowedLocalUrl(own, "app-b"))
         assertFalse(LocalWebHost.isAllowedLocalUrl(foreign, "app-a"))
         assertFalse(LocalWebHost.isAllowedLocalUrl(own, null))
+        assertFalse(LocalWebHost.isAllowedLocalUrl(apexShared, "app-a"))
+        assertFalse(LocalWebHost.isAllowedLocalUrl(mismatchedHost, "app-a"))
         assertFalse(LocalWebHost.isAllowedLocalUrl("https://${LocalWebHost.HOST}/unknown", null))
+        assertFalse(LocalWebHost.localOriginHost("app-a") == LocalWebHost.localOriginHost("tmp-1234"))
     }
 
     @Test fun `encoded traversal and encoded separators cannot cross the boundary`() {
+        val ownHost = LocalWebHost.localOriginHost("app-a")
         assertFalse(
             LocalWebHost.isAllowedLocalUrl(
-                "https://${LocalWebHost.HOST}/local/app-a/%2e%2e/app-b/index.html",
+                "https://$ownHost/local/app-a/%2e%2e/app-b/index.html",
                 "app-a",
             ),
         )
         assertFalse(
             LocalWebHost.isAllowedLocalUrl(
-                "https://${LocalWebHost.HOST}/local/app-a/assets%2fsecret.html",
+                "https://$ownHost/local/app-a/assets%2fsecret.html",
                 "app-a",
             ),
         )
@@ -50,19 +56,11 @@ class LocalWebHostBoundaryTest {
     }
 
     @Test fun `session capability alone does not authorize a subresource once the document left the local host`() {
-        val own = "https://${LocalWebHost.HOST}/local/app-a/index.html"
-        val subresource = "https://${LocalWebHost.HOST}/local/app-a/style.css"
-        // Main-frame navigation within the same imported app is unaffected by
-        // the current document (there may not even be one yet, e.g. the
-        // initial load from about:blank).
+        val ownHost = LocalWebHost.localOriginHost("app-a")
+        val own = "https://$ownHost/local/app-a/index.html"
+        val subresource = "https://$ownHost/local/app-a/style.css"
         assertTrue(LocalWebHost.isAllowedLocalUrl(own, "app-a", isMainFrame = true, documentUrl = null))
-        // A subresource fetched while the top document is still the same
-        // imported app's own page remains allowed.
         assertTrue(LocalWebHost.isAllowedLocalUrl(subresource, "app-a", isMainFrame = false, documentUrl = own))
-        // The session still carries localAppId="app-a" (cookies/profile are
-        // shared, on purpose), but the main document has since navigated to a
-        // remote page. That remote page's iframe/script must not be able to
-        // read this app's local files just by knowing the URL shape.
         assertFalse(
             LocalWebHost.isAllowedLocalUrl(
                 subresource, "app-a", isMainFrame = false, documentUrl = "https://example.org/",
@@ -71,10 +69,10 @@ class LocalWebHostBoundaryTest {
         assertFalse(LocalWebHost.isAllowedLocalUrl(subresource, "app-a", isMainFrame = false, documentUrl = null))
     }
 
-    @Test fun `local URL conversion preserves encoded filenames and query`() {
+    @Test fun `local URL conversion uses isolated per-app origin and preserves encoded filenames and query`() {
         val persisted = LocalWebHost.buildLocalAppUrl("app-a", "hello world.html") + "?v=1#top"
         assertEquals(
-            "https://${LocalWebHost.HOST}/local/app-a/hello%20world.html?v=1#top",
+            "https://app-a.local.appassets.androidplatform.net/local/app-a/hello%20world.html?v=1#top",
             LocalWebHost.toHttpsUrl(persisted),
         )
     }
@@ -90,6 +88,9 @@ class LocalWebHostBoundaryTest {
                 assertEquals(200, serve.statusCode)
                 assertEquals("OK", serve.reasonPhrase)
                 assertEquals(file.length().toString(), serve.headers["Content-Length"])
+                assertEquals("same-origin", serve.headers["Cross-Origin-Resource-Policy"])
+                assertEquals("SAMEORIGIN", serve.headers["X-Frame-Options"])
+                assertEquals("nosniff", serve.headers["X-Content-Type-Options"])
                 val contentType = requireNotNull(serve.headers["Content-Type"])
                 assertTrue(contentType.startsWith("text/html"))
                 assertTrue(contentType.contains("charset"))

@@ -43,7 +43,7 @@ class SiteShellConfigTest {
     @Test fun importedLocalSiteMapsOnlyItsOwnSavedDirectory() {
         val app = site("local://saved-app/index.html").copy(isLocal = true)
         val config = requireNotNull(configuredSiteShell(app))
-        assertEquals("https://appassets.androidplatform.net/local/saved-app/index.html", config.startUrl)
+        assertEquals("https://saved-app.local.appassets.androidplatform.net/local/saved-app/index.html", config.startUrl)
         assertEquals("saved-app", config.localAppId)
         assertEquals(125, config.textZoomPercent)
         assertFalse(config.forceEnableZoom)
@@ -58,7 +58,9 @@ class SiteShellConfigTest {
         assertNotNull(validatedExternalSiteUrl("https://appassets.androidplatform.net/assets/local_demo.html"))
         listOf("javascript:alert(1)", "file:///data/private", "content://private", "intent://open",
             "local://saved-app/index.html", "https://user:pass@example.org", "https://example.org:99999",
-            "https://appassets.androidplatform.net/local/saved-app/index.html", "https://example.org/with space",
+            "https://appassets.androidplatform.net/local/saved-app/index.html",
+            "https://saved-app.local.appassets.androidplatform.net/local/saved-app/index.html",
+            "https://example.org/with space",
         ).forEach { assertNull(it, validatedExternalSiteUrl(it)) }
     }
 

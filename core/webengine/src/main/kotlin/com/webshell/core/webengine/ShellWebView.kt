@@ -393,7 +393,7 @@ class ShellWebView internal constructor(
     internal fun logHost(url: String?): String = ShellNavigation.logHost(url)
 
     /** @return true 表示本引擎已处理（不交给 WebView 加载） */
-    internal fun routeUrl(url: String, isMainFrame: Boolean = true): Boolean {
+    internal fun routeUrl(url: String, isMainFrame: Boolean = true, hasGesture: Boolean = true): Boolean {
         if (LocalWebHost.isLocalUrl(url) &&
             !LocalWebHost.isAllowedLocalUrl(url, config.localAppId, isMainFrame, lastCommittedUrl)
         ) {
@@ -414,7 +414,11 @@ class ShellWebView internal constructor(
                 } else if (config.externalLinkPolicy == ShellConfig.ExternalLinkPolicy.OPEN_IN_BROWSER &&
                     !LocalWebHost.isLocalUrl(url) && isForeignHost(url)
                 ) {
-                    launchExternal(url)
+                    if (isMainFrame && hasGesture) {
+                        launchExternal(url)
+                    } else {
+                        notifyListeners { onExternalLaunchFailed(url) }
+                    }
                     true
                 } else if (isMainFrame && maybePromptCleartext(url) { webView.loadUrl(url) }) {
                     true
@@ -442,9 +446,17 @@ class ShellWebView internal constructor(
                 }
             }
             UrlRoute.JAVASCRIPT -> true
-            UrlRoute.EXTERNAL_INTENT -> if (uri?.scheme.equals("intent", ignoreCase = true)) {
-                launchIntentUri(url)
-            } else { launchExternal(url); true }
+            UrlRoute.EXTERNAL_INTENT -> {
+                if (!isMainFrame || !hasGesture) {
+                    notifyListeners { onExternalLaunchFailed(url) }
+                    true
+                } else if (uri?.scheme.equals("intent", ignoreCase = true)) {
+                    launchIntentUri(url)
+                } else {
+                    launchExternal(url)
+                    true
+                }
+            }
             UrlRoute.BLOCKED, UrlRoute.UNKNOWN -> {
                 notifyListeners { onExternalLaunchFailed(url) }
                 true
@@ -460,80 +472,19 @@ class ShellWebView internal constructor(
 
     private fun launchExternal(url: String) {
         runCatching {
-            val intent = Intent(Intent.ACTION_VIEW, url.toUri())
-            check(intent.resolveActivity(context.packageManager) != null) { "No handler" }
+            val intent = SafeIntentUriParser.parseExternalIntentOrNull(context, url)
+                ?: error("Blocked external target")
             dispatchActivity(intent)
         }.onFailure { notifyListeners { onExternalLaunchFailed(url) } }
     }
 
     private fun launchIntentUri(url: String): Boolean {
         runCatching {
-            val intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
-            // Do not allow an embedded page to select an arbitrary explicit
-            // component or package. Only dispatch intents that the system can
-            // resolve through the normal chooser/handler path.
-            check(intent.component == null && intent.selector == null && intent.`package` == null) {
-                "Explicit target blocked"
-            }
-            // URI grants and clip data are not part of a normal deep link.
-            // String extras stay. A nested Intent extra is refused the same
-            // way as an explicit component, and extras are not cleared wholesale.
-            intent.removeFlags(
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
-                    Intent.FLAG_GRANT_PREFIX_URI_PERMISSION,
-            )
-            intent.clipData = null
-            check(!extrasContainNestedIntent(intent)) { "Nested intent blocked" }
-            check(intent.resolveActivity(context.packageManager) != null) { "No handler" }
+            val intent = SafeIntentUriParser.parseExternalIntentOrNull(context, url)
+                ?: error("Blocked intent URI")
             dispatchActivity(intent)
         }.onFailure { notifyListeners { onExternalLaunchFailed(url) } }
         return true
-    }
-
-    /** True when an extra, or an extra nested inside a Bundle or collection, is an [Intent]. */
-    private fun extrasContainNestedIntent(intent: Intent): Boolean =
-        try {
-            containsNestedIntent(intent.extras)
-        } catch (_: Exception) {
-            true
-        }
-
-    private fun containsNestedIntent(
-        value: Any?,
-        depth: Int = 0,
-        seen: MutableSet<Int> = mutableSetOf(),
-    ): Boolean {
-        if (value == null) return false
-        if (value is Intent) return true
-        if (depth >= 8) {
-            return value is Bundle || value is Array<*> || value is Iterable<*> || value is Map<*, *>
-        }
-        return when (value) {
-            is Bundle -> {
-                val id = System.identityHashCode(value)
-                if (!seen.add(id)) return true
-                try {
-                    for (key in value.keySet()) {
-                        val child = try {
-                            @Suppress("DEPRECATION") // Typed getters cannot see an unknown nested Intent.
-                            value.get(key)
-                        } catch (_: Exception) {
-                            return true
-                        }
-                        if (containsNestedIntent(child, depth + 1, seen)) return true
-                    }
-                    false
-                } finally {
-                    seen.remove(id)
-                }
-            }
-            is Array<*> -> value.any { containsNestedIntent(it, depth + 1, seen) }
-            is Iterable<*> -> value.any { containsNestedIntent(it, depth + 1, seen) }
-            is Map<*, *> -> value.values.any { containsNestedIntent(it, depth + 1, seen) }
-            else -> false
-        }
     }
 
     /** WebViewPool deliberately stores application-context views; add the

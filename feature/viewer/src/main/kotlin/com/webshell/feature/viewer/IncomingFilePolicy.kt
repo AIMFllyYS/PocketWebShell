@@ -60,10 +60,29 @@ object IncomingFilePolicy {
         ) {
             return true
         }
-        return header.size >= 3 &&
+        if (header.size >= 3 &&
             header[0] == 'd'.code.toByte() &&
             header[1] == 'e'.code.toByte() &&
             header[2] == 'x'.code.toByte()
+        ) {
+            return true
+        }
+        // SQLite 3 database header ("SQLite format 3\0")
+        val sqliteMagic = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
+        if (header.size >= sqliteMagic.size &&
+            sqliteMagic.indices.all { i -> header[i] == sqliteMagic[i] }
+        ) {
+            return true
+        }
+        // Reject raw binary payloads containing NUL bytes unless UTF-16 BOM is present.
+        val hasUtf16Bom = header.size >= 2 && (
+            (header[0] == 0xFF.toByte() && header[1] == 0xFE.toByte()) ||
+                (header[0] == 0xFE.toByte() && header[1] == 0xFF.toByte())
+            )
+        if (!hasUtf16Bom && header.any { it == 0.toByte() }) {
+            return true
+        }
+        return false
     }
 
     fun looksLikeHtml(header: ByteArray): Boolean {

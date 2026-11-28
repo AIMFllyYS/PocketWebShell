@@ -1,64 +1,116 @@
 package com.webshell.core.webengine
 
 import android.content.Context
+import android.webkit.WebResourceResponse
 import androidx.webkit.WebViewAssetLoader
 import java.io.File
 import java.io.FileInputStream
-import android.webkit.WebResourceResponse
 import java.net.URI
 import java.net.URLConnection
+import java.security.MessageDigest
+import java.util.Locale
 
 /**
  * 本地 HTML 宿主：把打包在 assets 以及用户导入到内部存储的 HTML 以真实 https 源提供，
- * 解决 file:// 的 CORS/ServiceWorker 限制。URL 形如
- * https://appassets.androidplatform.net/assets/<path>（打包资源）
- * https://appassets.androidplatform.net/local/<appId>/<path>（导入的本地应用）
+ * 解决 file:// 的 CORS/ServiceWorker 限制，并按应用 ID 分配独立子域 Origin，
+ * 避免不可信外部临时 HTML（`tmp-*`）与已保存本地应用（`app-*`）共享 `localStorage`/`IndexedDB`/`CacheStorage`。
+ *
+ * URL 形如：
+ * - `https://appassets.androidplatform.net/assets/<path>`（打包资源）
+ * - `https://<originLabel>.local.appassets.androidplatform.net/local/<appId>/<path>`（按应用隔离的本地应用）
  */
 object LocalWebHost {
 
     const val HOST: String = "appassets.androidplatform.net"
+    const val LOCAL_HOST_SUFFIX: String = ".local.appassets.androidplatform.net"
     const val ASSET_PREFIX: String = "/assets/"
 
-    /** 导入的本地应用挂载在域名的 /local/ 前缀下 */
+    /** 导入的本地应用挂载在各自隔离域名的 /local/ 前缀下 */
     const val LOCAL_PREFIX: String = "/local/"
 
     /** 导入文件在内部存储中的根目录名（filesDir/localapps/<appId>/...） */
     const val LOCAL_APPS_DIR: String = "localapps"
 
-    /** 本地导入应用的虚拟 scheme（持久化层使用，渲染时映射到 LOCAL_PREFIX） */
+    /** 本地导入应用的虚拟 scheme（持久化层使用，渲染时映射到独立子域的 LOCAL_PREFIX） */
     const val LOCAL_SCHEME: String = "local"
 
+    private val DNS_SAFE_LABEL = Regex("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+
     /**
-     * Build a loader for one session. A null [allowedLocalAppId] intentionally
-     * means that no imported-local-app directory is readable; this is the safe
-     * default for browser/direct sessions. The packaged `/assets/` tree is still
-     * handled by AndroidX's canonical asset handler.
+     * Deterministic RFC-1123 subdomain host for [appId], isolating every imported
+     * app and temporary `tmp-*` document into its own WebView Origin.
      */
-    fun createLoader(context: Context, allowedLocalAppId: String? = null): WebViewAssetLoader =
+    fun localOriginHost(appId: String): String {
+        val candidate = appId.lowercase(Locale.ROOT)
+        val label = if (candidate == appId && DNS_SAFE_LABEL.matches(candidate)) {
+            candidate
+        } else {
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest(appId.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+                .take(32)
+            "app-$digest"
+        }
+        return "$label$LOCAL_HOST_SUFFIX"
+    }
+
+    /** True for the packaged assets apex host or any isolated local-app subdomain. */
+    fun isLocalHost(host: String?): Boolean {
+        val normalized = host?.lowercase(Locale.ROOT) ?: return false
+        if (normalized == HOST) return true
+        if (!normalized.endsWith(LOCAL_HOST_SUFFIX)) return false
+        val label = normalized.removeSuffix(LOCAL_HOST_SUFFIX)
+        return label.isNotEmpty() && '.' !in label
+    }
+
+    /** True only for isolated per-app local subdomain hosts (`*.local.appassets.androidplatform.net`). */
+    fun isIsolatedLocalAppHost(host: String?): Boolean {
+        val normalized = host?.lowercase(Locale.ROOT) ?: return false
+        if (!normalized.endsWith(LOCAL_HOST_SUFFIX)) return false
+        val label = normalized.removeSuffix(LOCAL_HOST_SUFFIX)
+        return label.isNotEmpty() && '.' !in label
+    }
+
+    /**
+     * Build a loader for packaged `/assets/` on [HOST].
+     */
+    fun createAssetsLoader(context: Context): WebViewAssetLoader =
         WebViewAssetLoader.Builder()
+            .setDomain(HOST)
             .addPathHandler(ASSET_PREFIX, WebViewAssetLoader.AssetsPathHandler(context))
-            .addPathHandler(
-                LOCAL_PREFIX,
-                LocalAppPathHandler(context, allowedLocalAppId),
-            )
             .build()
+
+    /**
+     * Build an origin-isolated loader for one imported local app session.
+     * Returns null when [allowedLocalAppId] is null or unsafe.
+     */
+    fun createLocalAppLoader(context: Context, allowedLocalAppId: String?): WebViewAssetLoader? {
+        val safeId = allowedLocalAppId?.takeIf { isSafeSegment(it) } ?: return null
+        return WebViewAssetLoader.Builder()
+            .setDomain(localOriginHost(safeId))
+            .addPathHandler(LOCAL_PREFIX, LocalAppPathHandler(context, safeId))
+            .build()
+    }
+
+    /** Legacy single-loader entry point kept for callers/tests referencing packaged assets. */
+    fun createLoader(context: Context, allowedLocalAppId: String? = null): WebViewAssetLoader =
+        createLocalAppLoader(context, allowedLocalAppId) ?: createAssetsLoader(context)
 
     fun isLocalUrl(url: String): Boolean = runCatching {
         val uri = URI(url)
-        uri.scheme.equals("https", ignoreCase = true) && uri.host.equals(HOST, ignoreCase = true)
-            && uri.userInfo == null && uri.port == -1
+        uri.scheme.equals("https", ignoreCase = true) && isLocalHost(uri.host) &&
+            uri.userInfo == null && uri.port == -1
     }.getOrDefault(false)
 
     /**
-     * Return the imported app id encoded by an AssetLoader URL, but only when
-     * the URL has a safe app-relative path. This deliberately uses the encoded
-     * path and validates its decoded form so `%2f`, `%5c`, and encoded `..`
-     * cannot bypass the boundary check.
+     * Return the imported app id encoded by an isolated AssetLoader URL, only when:
+     * 1. the host strictly matches [localOriginHost] for that [appId], and
+     * 2. the encoded relative path passes traversal and control-character checks.
      */
     fun localAppIdFromHttpsUrl(url: String): String? = runCatching {
         val uri = URI(url)
         if (!uri.scheme.equals("https", ignoreCase = true) ||
-            !uri.host.equals(HOST, ignoreCase = true)
+            uri.userInfo != null || uri.port != -1
         ) return@runCatching null
         val encodedPath = uri.rawPath ?: return@runCatching null
         if (!encodedPath.startsWith(LOCAL_PREFIX)) return@runCatching null
@@ -67,24 +119,16 @@ object LocalWebHost {
         if (separator <= 0 || separator == clean.lastIndex) return@runCatching null
         val appId = clean.substring(0, separator)
         val relative = clean.substring(separator + 1)
-        appId.takeIf { isSafeLocalPath(it, relative) }
+        if (!isSafeLocalPath(appId, relative)) return@runCatching null
+        if (!uri.host.equals(localOriginHost(appId), ignoreCase = true)) return@runCatching null
+        appId
     }.getOrNull()
 
     /**
-     * Check both the host/path shape and the session's directory capability.
-     * `/assets/…` is a packaged resource and is not tied to an imported app;
-     * `/local/…` requires an exact app-id match.
-     *
-     * Cookie sharing must never widen local-file access. [allowedLocalAppId] is
-     * a *session* capability that can outlive the page that used it: once the
-     * main document navigates to a remote origin, the session must not keep
-     * serving `/local/<appId>/…` to whatever that remote page's iframes or
-     * `<script src>` tags request. [isMainFrame] and [documentUrl] make that
-     * boundary explicit:
-     * - a main-frame request (a real navigation, including into the same
-     *   imported app) only needs the requested/allowed app-id match;
-     * - a subresource request additionally requires the *current top
-     *   document* to still resolve to the very same imported app.
+     * Check both the isolated host/path shape and the session's directory capability.
+     * `/assets/…` on [HOST] is a packaged resource and is not tied to an imported app;
+     * `/local/…` requires an exact isolated subdomain + app-id match, and subresources
+     * require the current top document to belong to the very same imported app.
      */
     fun isAllowedLocalUrl(
         url: String,
@@ -93,8 +137,11 @@ object LocalWebHost {
         documentUrl: String? = null,
     ): Boolean {
         if (!isLocalUrl(url)) return false
-        val path = runCatching { URI(url).rawPath.orEmpty() }.getOrDefault("")
-        if (path.startsWith(ASSET_PREFIX)) return true
+        val uri = runCatching { URI(url) }.getOrNull() ?: return false
+        val path = uri.rawPath.orEmpty()
+        if (uri.host.equals(HOST, ignoreCase = true)) {
+            return path.startsWith(ASSET_PREFIX)
+        }
         val requestedAppId = localAppIdFromHttpsUrl(url) ?: return false
         if (allowedLocalAppId == null || requestedAppId != allowedLocalAppId) return false
         if (isMainFrame) return true
@@ -103,7 +150,7 @@ object LocalWebHost {
 
     /**
      * 持久化层的本地应用 URL：local://<appId>/index.html
-     * 渲染层（M4/M5）需先经 [toHttpsUrl] 映射为 AssetLoader 的 https 地址。
+     * 渲染层（M4/M5）需先经 [toHttpsUrl] 映射为按应用隔离的 AssetLoader https 地址。
      */
     fun buildLocalAppUrl(appId: String, fileName: String = "index.html"): String {
         require(isSafeLocalPath(appId, fileName)) { "Unsafe local app path" }
@@ -114,7 +161,7 @@ object LocalWebHost {
     fun isLocalAppUrl(url: String): Boolean =
         url.regionMatches(0, "$LOCAL_SCHEME://", 0, "$LOCAL_SCHEME://".length, ignoreCase = true)
 
-    /** local://<appId>/<file> → https://appassets.androidplatform.net/local/<appId>/<file> */
+    /** local://<appId>/<file> → https://<originLabel>.local.appassets.androidplatform.net/local/<appId>/<file> */
     fun toHttpsUrl(url: String): String {
         if (!isLocalAppUrl(url)) return url
         val uri = runCatching { URI(url) }.getOrNull() ?: return url
@@ -123,7 +170,7 @@ object LocalWebHost {
         val relative = rawPath.trimStart('/')
         if (!isSafeLocalPath(appId, relative) || relative.isBlank()) return url
         return buildString {
-            append("https://$HOST$LOCAL_PREFIX$appId/")
+            append("https://${localOriginHost(appId)}$LOCAL_PREFIX$appId/")
             append(relative)
             uri.rawQuery?.let { append('?').append(it) }
             uri.rawFragment?.let { append('#').append(it) }
@@ -156,7 +203,8 @@ object LocalWebHost {
 
     /**
      * Stream a local file without buffering it into a [ByteArray].
-     * [File.length] supplies Content-Length; the caller owns [LocalAppFileServe.data].
+     * Adds defensive response headers so cross-origin embeds cannot read or frame
+     * local app files.
      */
     internal fun serveLocalAppFile(file: File): LocalAppFileServe? {
         if (!file.isFile) return null
@@ -168,6 +216,9 @@ object LocalWebHost {
         val headers = mapOf(
             "Content-Length" to file.length().toString(),
             "Content-Type" to contentType,
+            "Cross-Origin-Resource-Policy" to "same-origin",
+            "X-Frame-Options" to "SAMEORIGIN",
+            "X-Content-Type-Options" to "nosniff",
         )
         return runCatching {
             LocalAppFileServe(
@@ -190,12 +241,6 @@ object LocalWebHost {
         val data: java.io.InputStream,
     )
 
-    /**
-     * The stock InternalStoragePathHandler protects against `..` escaping its
-     * root, but a shared `/local/` root would still allow app-A to address
-     * app-B by naming B's first path segment. Resolve the app id first and
-     * then enforce the canonical child path stays below that app directory.
-     */
     private class LocalAppPathHandler(
         context: Context,
         allowedLocalAppId: String?,
@@ -207,9 +252,6 @@ object LocalWebHost {
             val clean = path.trimStart('/')
             val appId = clean.substringBefore('/', missingDelimiterValue = "")
             val relative = clean.substringAfter('/', missingDelimiterValue = "")
-            // The URL path is shared by every WebView in the process. Directory
-            // canonicalisation alone prevents traversal, but would still let
-            // app-A name app-B. Require the capability of this session first.
             if (allowedAppId == null || appId != allowedAppId) return null
             if (!isSafeLocalPath(appId, relative) || relative.isBlank()) return null
             val appRoot = File(root, appId).canonicalFile
@@ -236,6 +278,5 @@ object LocalWebHost {
             val prefix = parent.path + File.separator
             return child.path == parent.path || child.path.startsWith(prefix)
         }
-
     }
 }

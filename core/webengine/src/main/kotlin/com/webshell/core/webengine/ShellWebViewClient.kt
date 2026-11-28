@@ -54,7 +54,9 @@ internal class ShellWebViewClient(
         override fun shouldOverrideUrlLoading(
             view: WebView,
             request: WebResourceRequest,
-        ): Boolean = if (isCurrent(view)) host.routeUrl(request.url.toString(), request.isForMainFrame) else true
+        ): Boolean = if (isCurrent(view)) {
+            host.routeUrl(request.url.toString(), request.isForMainFrame, request.hasGesture())
+        } else true
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             if (!isCurrent(view)) return
@@ -231,7 +233,12 @@ internal class ShellWebViewClient(
             // and only while the top document itself is still on that app's
             // pages (a subresource fetched after the main frame left for a
             // remote origin must not keep reading local files).
-            if (!LocalWebHost.isAllowedLocalUrl(url, host.config.localAppId, request.isForMainFrame, host.lastCommittedUrl)) {
+            val isCrossSiteLocalSubresource = !request.isForMainFrame &&
+                LocalWebHost.localAppIdFromHttpsUrl(url) != null &&
+                request.requestHeaders["Sec-Fetch-Site"]?.equals("cross-site", ignoreCase = true) == true
+            if (isCrossSiteLocalSubresource ||
+                !LocalWebHost.isAllowedLocalUrl(url, host.config.localAppId, request.isForMainFrame, host.lastCommittedUrl)
+            ) {
                 // Do not let a denied appassets URL fall through to a real
                 // network request. Return an empty local 403 response instead.
                 return WebResourceResponse(
@@ -243,7 +250,7 @@ internal class ShellWebViewClient(
                     ByteArrayInputStream(ByteArray(0)),
                 )
             }
-            return host.assetLoader.loader.shouldInterceptRequest(request.url)
+            return host.assetLoader.shouldInterceptRequest(request.url)
         }
 
         override fun onRenderProcessGone(

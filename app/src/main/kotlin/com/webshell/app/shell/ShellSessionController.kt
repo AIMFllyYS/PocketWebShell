@@ -224,6 +224,7 @@ internal fun validatedExternalSiteUrl(raw: String): String? {
     val uri = runCatching { URI(value) }.getOrNull() ?: return null
     if (uri.scheme?.lowercase() !in setOf("http", "https") || uri.host.isNullOrBlank() || uri.userInfo != null ||
         uri.port !in -1..65535) return null
+    if (LocalWebHost.isIsolatedLocalAppHost(uri.host)) return null
     if (uri.host.equals(LocalWebHost.HOST, ignoreCase = true) && uri.path.orEmpty().startsWith(LocalWebHost.LOCAL_PREFIX)) return null
     return uri.toASCIIString()
 }
